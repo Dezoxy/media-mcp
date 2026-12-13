@@ -100,7 +100,7 @@ pub async fn serve(media: Media) -> Result<(), &'static str> {
 
 pub(crate) async fn serve_actions(server: crate::actions::Actions) -> Result<(), &'static str> {
     let addr = bind_address("MEDIA_MCP_ACTIONS_BIND", "127.0.0.1:8081")?;
-    let portal = PortalToken::load("MEDIA_MCP_ACTIONS_HTTP_TOKEN", std::iter::empty())?;
+    let portal = PortalToken::load("MEDIA_MCP_ACTIONS_HTTP_TOKEN", server.tokens())?;
     listen(server, addr, portal).await
 }
 

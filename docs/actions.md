@@ -56,6 +56,87 @@ never verify the target and never return a plan ID.
 - `plex_fix_match`, `plex_stop_session`
 - `wizarr_create_invitation`, `wizarr_revoke_invitation`
 
+## Plans and local approval
+
+On a Unix host, configure the smallest required set of operations. This
+example enables one action for an existing episode. Use upstream-local
+numeric IDs. A key file contains one service credential. Keep the file
+and the configuration under operator control. Protect parent directories
+from untrusted writers. Relative paths resolve against the configuration
+directory. Run the owner process separately from automation accounts.
+Deny agents access to that account, its shell, credentials and mounts.
+A terminal verifies an interactive workflow. The OS enforces identity.
+
+```toml
+allow = ["sonarr_set_episode_monitored"]
+state_dir = "state"
+
+[providers.sonarr]
+url = "http://127.0.0.1:8989"
+api_key_file = "sonarr.key"
+```
+
+The listener requires a matching set of providers and refuses unnecessary
+keys. Prefer a private network with verified TLS for remote origins.
+Use bare HTTP or HTTPS origins. The client disables redirects, ambient
+proxies and automatic retries. It reads a bounded response and returns
+fixed result codes. Stop the instance before changing policy or credentials
+and restart it with the new files. A policy or key change invalidates
+earlier authorizations. Back up no credentials with the journal.
+
+1. Call `sonarr_set_episode_monitored` with
+   `{"target_id":12,"monitored":true}`. Review the returned operation,
+   series and episode coordinates, prior and proposed values, effect
+   and expiry. The server refuses a no-op. No write to Sonarr occurs
+   at this point.
+2. On the owner host, set `MEDIA_MCP_ACTIONS_CONFIG` to the same config
+   for the local CLI. Run `media-mcp --approve PLAN_ID` in a terminal.
+   Inspect the local record and type the exact displayed confirmation.
+   Never automate this step. Credentials for the portal and providers
+   are unnecessary for this command. Leaving it pending grants nothing.
+3. Call `action_execute` with only `{"plan_id":"…"}` within five minutes
+   of planning. A durable claim precedes revalidation. Changed identity,
+   policy or state blocks dispatch. For monitoring, the service sends
+   one update and reads back the flag and identity.
+4. Use `action_status` with the same ID to read the journal.
+   `action_verify` can recheck provider evidence for an unresolved plan.
+   A verified setting confirms observed state. Other writers can change
+   a setting independently.
+
+After lost responses, read status first. Interrupted submissions become
+`unknown` when the service restarts. An unresolved plan blocks another
+plan on the same operation and target. Reconcile manually when a read
+cannot establish the outcome. After independently checking the provider,
+`media-mcp --resolve PLAN_ID` closes the record in a terminal. It sends
+nothing, proves no success and never reuses the approval. Any new attempt
+requires a new plan and fresh approval.
+
+If saving an outcome fails, only the SQLite update is retried once.
+If the error persists, stop the instance, repair private storage and
+restart. Treat any interrupted dispatch as uncertain. Never reissue a
+provider request as part of storage recovery.
+
+### Private state and limits
+
+Keep the SQLite directory on a local filesystem with reliable file locks.
+One actions process owns it. Run the CLI as the same OS user. Use a
+dedicated mount unavailable to diagnostics. Require mode `0700` for the
+directory and `0600` for its database and rollback file. The journal
+contains numeric identifiers, flags, random plan IDs, digests, timestamps,
+states and fixed codes. Treat it as sensitive. Exclude it from shared
+backups and snapshots. Restoring an old journal could revive approvals.
+If state is lost, stop the service and reconcile pending work manually.
+
+The server expires approvals after five minutes and purges plans and
+their events 30 days after creation, at startup and once per minute.
+An offline host retains its files until maintenance resumes. Time limits
+assume a reliable system clock. Four requests can use the engine at once.
+It admits 60 engine calls per rolling minute per process. SQLite limits
+proposals to 20 per rolling hour and dispatch claims to three per rolling
+minute. Only one claim can be dispatching at once. Timeouts after sending
+a request can leave the outcome unknown. Check the provider before
+starting any related work.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates

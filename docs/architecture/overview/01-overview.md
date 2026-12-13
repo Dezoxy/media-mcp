@@ -39,7 +39,8 @@ with the actions instance.
 The actions instance claims the approved plan and rechecks policy, provider
 origin and preconditions before dispatching an allowlisted action to a
 media provider, including Flodni. Diagnostic modes remain read-only and
-have no access to the action journal. The isolated listener supports
-advisory tools. Approval, execution and deployment remain pending.
+have no access to the action journal. The implementation supports
+the local approval lifecycle. See the [actions guide](../../actions.md)
+for coverage and deployment prerequisites.
 
 ![Owner-only actions target](embed:OwnerActionsTarget)

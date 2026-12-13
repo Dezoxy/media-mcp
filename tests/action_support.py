@@ -110,12 +110,13 @@ class MediaActionsProcess(unittest.TestCase):
 
     def exchange(self, method, params):
         self.request_id += 1
+        request_id = self.request_id
         status, body, _ = self.send(
-            {"id": self.request_id, "method": method, "params": params}, token=self.token
+            {"id": request_id, "method": method, "params": params}, token=self.token
         )
         self.assertEqual(status, 200, body)
         response = json.loads(body)
-        self.assertEqual(response.get("id"), self.request_id)
+        self.assertEqual(response.get("id"), request_id)
         return response
 
     def request(self, method, params):

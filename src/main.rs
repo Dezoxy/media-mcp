@@ -186,13 +186,21 @@ async fn serve() -> Result<(), &'static str> {
     let mut args = env::args_os().skip(1);
     let http = match (args.next(), args.next()) {
         (None, None) => false,
+        (Some(mode), Some(id))
+            if (mode == "--approve" || mode == "--resolve") && args.next().is_none() =>
+        {
+            return actions::local_review(
+                id.to_str().ok_or("invalid plan ID")?,
+                mode == "--resolve",
+            );
+        }
         (Some(mode), None) if mode == "--http" => true,
         (Some(mode), None) if mode == "--actions" => return actions::serve().await,
         (Some(mode), None) if mode == "--version" => {
             println!("{APP_VERSION}");
             return Ok(());
         }
-        _ => return Err("usage: media-mcp [--http|--actions|--version]"),
+        _ => return Err("usage: media-mcp [--http|--actions|--approve ID|--resolve ID|--version]"),
     };
     actions::reject_mixed_config(false)?;
     let registry = probe::Registry::new(config::load()?)?;

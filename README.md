@@ -5,14 +5,15 @@ By default an MCP client launches the executable over stdio without a
 listener. An optional Streamable HTTP transport serves the same tools.
 Neither mode stores a database or requests media bytes.
 
-For owner-only previews, run a separate process with
+For owner actions, run a separate process with
 [`--actions`](docs/actions.md#running-the-isolated-listener). Its own
-configuration controls which advisory tools appear. Neither diagnostic
-mode has access to these tools.
+configuration controls the enabled actions and advisory tools. Provider
+changes require [local approval](docs/actions.md#plans-and-local-approval)
+for each exact plan. Diagnostic modes have no action tools.
 
 ## Run locally
 
-Build with stable Rust, a C toolchain and CMake for the TLS dependency.
+Build on Unix with stable Rust, a C toolchain and CMake. SQLite is bundled.
 
 ```sh
 cargo build --release --locked
