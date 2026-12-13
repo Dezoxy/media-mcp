@@ -31,9 +31,19 @@ use std::{collections::BTreeSet, env, path::PathBuf};
 
 type Result<T, E = &'static str> = std::result::Result<T, E>;
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Approval {
+    #[default]
+    Local,
+    ChatGpt,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    #[serde(default)]
+    approval: Approval,
     #[serde(default)]
     allow: Vec<String>,
     state_dir: Option<PathBuf>,
@@ -89,6 +99,7 @@ pub(super) async fn serve() -> Result<()> {
     let (base, settings, contents) = load()?;
     let mut server = Actions {
         engine: None,
+        approval: settings.approval,
         operations: Vec::new(),
         tool_router: Actions::tool_router(),
     };
@@ -108,6 +119,10 @@ pub(super) async fn serve() -> Result<()> {
     if !enabled.is_empty() {
         server.engine = Some(Engine::open(&base, settings, &contents, enabled)?);
         server.tool_router += Actions::lifecycle();
+        server.tool_router += match server.approval {
+            Approval::Local => Actions::local_execution(),
+            Approval::ChatGpt => Actions::chat_execution(),
+        };
     } else if !settings.providers.is_empty() {
         return Err("unnecessary provider credentials");
     }
@@ -116,6 +131,7 @@ pub(super) async fn serve() -> Result<()> {
 
 #[derive(Clone)]
 pub(crate) struct Actions {
+    approval: Approval,
     engine: Option<Arc<Engine>>,
     operations: Vec<Value>,
     tool_router: ToolRouter<Self>,
@@ -153,7 +169,11 @@ impl ServerHandler for Actions {
 
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions("Owner actions. Advisory tools never grant permission or change a provider. Approval is unavailable over MCP.")
+            .with_instructions(if self.approval == Approval::ChatGpt && self.engine.is_some() {
+                "Owner actions. Show the exact pending review to the owner. Require a fresh ChatGPT confirmation for each action_confirm_execute. Never auto-confirm or retry. Advisory tools never grant permission or change a provider."
+            } else {
+                "Owner actions. Advisory tools never grant permission or change a provider. Approval is unavailable over MCP."
+            })
             .with_server_info(Implementation::new("media-mcp-actions", crate::APP_VERSION))
     }
 }
@@ -176,7 +196,7 @@ impl Actions {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PlanId {
-    /// Exact ID from a local action plan.
+    /// Exact ID from an action plan.
     #[schemars(regex(pattern = "^[0-9a-f]{32}$"))]
     plan_id: String,
 }
@@ -255,21 +275,6 @@ impl Actions {
         self.apply(move |engine| async move { engine.status(input.plan_id).await })
             .await
     }
-
-    #[tool(
-        description = "Submit one locally approved, unexpired action once. May change a provider or start acquisition. Never retry after an uncertain outcome.",
-        annotations(
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
-    )]
-    async fn action_execute(&self, Parameters(input): Parameters<PlanId>) -> CallToolResult {
-        self.apply(move |engine| async move { engine.execute(input.plan_id).await })
-            .await
-    }
-
     #[tool(
         description = "Check provider evidence once and record an observed outcome. Never resubmit the action.",
         annotations(
@@ -281,6 +286,65 @@ impl Actions {
     )]
     async fn action_verify(&self, Parameters(input): Parameters<PlanId>) -> CallToolResult {
         self.apply(move |engine| async move { engine.verify(input.plan_id).await })
+            .await
+    }
+}
+
+#[derive(Deserialize, serde::Serialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    operation: String,
+    target_id: i64,
+    scope: Value,
+    risk: String,
+    impact: String,
+    expires_at: i64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Confirmation {
+    #[schemars(regex(pattern = "^[0-9a-f]{32}$"))]
+    plan_id: String,
+    /// Exact review from the pending plan. Display all fields before confirmation.
+    review: Review,
+}
+
+#[tool_router(router=chat_execution)]
+impl Actions {
+    #[tool(
+        description = "Confirm and execute this exact change once. May change a provider or start acquisition. Require explicit owner confirmation in ChatGPT for this review. Never retry.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn action_confirm_execute(
+        &self,
+        Parameters(input): Parameters<Confirmation>,
+    ) -> CallToolResult {
+        self.apply(
+            move |engine| async move { engine.execute(input.plan_id, Some(input.review)).await },
+        )
+        .await
+    }
+}
+
+#[tool_router(router=local_execution)]
+impl Actions {
+    #[tool(
+        description = "Submit one locally approved, unexpired action once. May change a provider or start acquisition. Never retry after an uncertain outcome.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn action_execute(&self, Parameters(input): Parameters<PlanId>) -> CallToolResult {
+        self.apply(move |engine| async move { engine.execute(input.plan_id, None).await })
             .await
     }
 }

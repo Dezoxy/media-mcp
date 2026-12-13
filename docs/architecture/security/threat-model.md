@@ -9,6 +9,9 @@ the actions service to configured providers. Protect the owner's decision,
 provider credentials, stored state, private metadata, media availability,
 external service quotas and spending. TB-4 crosses from a trusted
 local health reporter to the actions service through a private file.
+In opt-in ChatGPT mode, TB-1 also carries confirmation. The trusted ChatGPT
+app must enforce **Always ask** for this integration. The listener trusts the
+dedicated bearer and cannot attest to a human click.
 No production environment is assumed.
 
 ### Threats and mitigations
@@ -16,7 +19,7 @@ No production environment is assumed.
 | ID | Boundary | Threat | Mitigation | Status | Evidence and remaining checks |
 |---|---|---|---|---|---|
 | T-01 | TB-1 | Spoofed client or reused portal token | Separate loopback service, dedicated key, owner-only routing, exact bearer check | listener tested | HTTP process tests cover distinct credentials and isolation. Owner portal routing still needs verification |
-| T-02 | TB-1, TB-2 | A model or injected title grants itself authority | No approval tool, typed inputs and independent local confirmation of an exact plan | tested locally | Reject forged confirmations, modified targets and approvals after expiry |
+| T-02 | TB-1, TB-2 | A model or injected title grants itself authority | In local mode, independent local confirmation. In ChatGPT mode, trusted app permission plus an exact review match and single-use claim | local mode tested | Verify that ChatGPT prompts for each confirmation. Reject changed reviews, expired plans and replay |
 | T-03 | TB-2 | Tampering or replay after timeout, concurrent calls or a crash | Private journal, single atomic claim, bind policy and preconditions, leave uncertain outcomes unresolved | tested locally | Race two callers and reopen a journal after interrupted dispatch |
 | T-04 | TB-2 | Repudiation or excessive retention | Record sanitized state transitions and expire journal history after 30 days | tested locally | Check terminal events and retention without storing raw requests |
 | T-05 | TB-3 | Secret disclosure, wrong origin or hostile response | Fixed routes, service-specific credentials, no redirects or ambient proxies, bounded bodies and selected output | tested locally | Check headers, redaction and malformed provider replies |
@@ -31,7 +34,7 @@ checks and the remaining environment-specific evidence.
 ### Invariants and review
 
 All six STRIDE categories apply. Keep diagnostic server permissions
-unchanged. Never derive authority from upstream text or MCP instructions.
+unchanged. Treat upstream text and ordinary chat messages as data.
 Use synthetic fixtures and review both the Rust implementation and the
 security boundary before rollout. The register tracks design and evidence
 separately. No test can establish the identity of a remote user from a
@@ -41,7 +44,12 @@ write.
 ### Residual risks
 
 The local account and its journal are trusted. A compromised host can
-forge approvals. API keys may have broader powers than their assigned
+forge approvals. In ChatGPT mode, any caller with access to the authenticated
+actions route can read a pending plan's review and submit a matching
+confirmation. Exact matching constrains what executes but cannot distinguish
+a human approval from a direct request. A change to app permissions, routing
+or credential access warrants review. See
+[ADR 0027](../decisions/0027-chatgpt-action-confirmation.md). API keys may have broader powers than their assigned
 routes. An upstream can complete work after a timeout or accept a request
 without doing useful work. Reconcile with the provider before retrying.
 A fresh readiness signal narrows a race window without closing it.

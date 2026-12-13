@@ -11,8 +11,9 @@ Keep the diagnostic server read-only. Run a second process from the same
 binary for actions. Restrict its loopback endpoint to a trusted connector
 with an owner-only access policy and a dedicated bearer credential. A shared
 portal token identifies a connection. It cannot prove who approved a change.
-The local approval command is the only approval channel. Protect access
-to that command and the journal at the operating system boundary.
+Local approval is the default. The operator can instead configure the
+trusted ChatGPT connection to handle confirmation. Protect the journal
+and command access at the operating system boundary.
 
 ## Running the isolated listener
 
@@ -58,6 +59,40 @@ never verify the target and never return a plan ID.
   `flodni_repair_library_item`
 - `plex_scan_library_path`, `plex_fix_match`, `plex_stop_session`
 - `wizarr_create_invitation`, `wizarr_revoke_invitation`
+
+## ChatGPT confirmation
+
+Set **Always ask** on the separate owner actions app in ChatGPT. This also
+prompts for catalogue reads, planning and status calls. Verify the prompt
+with a disposable target before using real provider credentials. Keep this
+route exclusive to the trusted client. Any client with authenticated access
+can send both requests. The server cannot attest to a human click or detect
+a disabled prompt. If this trust boundary is unsuitable, keep local mode.
+See [ADR 27](architecture/decisions/0027-chatgpt-action-confirmation.md).
+
+Add the following top-level line before any provider tables in the
+[configuration below](#plans-and-local-approval). It enables no operations
+by itself. Restart the owner listener and refresh the connector tool list.
+
+```toml
+approval = "chatgpt"
+```
+
+1. Ask for one allowed change. Confirm the planning call. It stores a
+   pending plan and returns a `plan_id` and a `review` object.
+2. Check the operation, numeric target, scope, risk, impact and expiry.
+   Decline the execution prompt if any field is unclear or incorrect.
+   The pending plan expires five minutes after creation.
+3. Confirm `action_confirm_execute` in ChatGPT with that ID and the exact
+   review. The server compares the stored plan and claims it atomically.
+   Quotas, identity, freshness and readiness checks still apply. The
+   provider request uses the stored plan. No reusable grant is issued.
+4. Check `action_status` after a lost response. Never repeat a submission.
+   Emergency reconciliation of an unknown outcome still uses `--resolve`.
+
+In this mode the server omits `action_execute` and disables `--approve`.
+With `approval = "local"` or no setting, it omits `action_confirm_execute`.
+Changing the policy invalidates earlier plans.
 
 ## Plans and local approval
 
@@ -143,7 +178,7 @@ starting any related work.
 ## Sonarr and Radarr operations
 
 Use the application's numeric ID for `target_id`. Each tool makes a plan
-for one target. Inspect the ID, risk and expected scope at the local
+for one target. Inspect the ID, risk and expected scope at the approval
 prompt. A monitoring change affects future acquisition eligibility and
 the provider may recalculate automatic tags.
 
@@ -263,7 +298,7 @@ can trigger notifications and lead to acquisition. Verify that Seerr
 honors the explicit actor header before enabling any tool.
 
 Decisions use the management actor with ID 1, each with a fresh owner
-approval. Check the exact identity, quality and season set locally.
+approval. Check the exact identity, quality and season set before approval.
 The server rejects unsupported overrides and rechecks pending state and
 revision. Creation and approval require fresh readiness evidence. A
 decline does not start acquisition. No caller can select an account,
@@ -280,7 +315,7 @@ have distinct result codes. Check jobs, files and playback separately.
 ## Subtitle provider searches and cancellation
 
 Configure the applicable provider tables with a URL and protected key
-file. Each action needs its own local approval.
+file. Each action needs its own approval.
 
 | Tool | `target_id` | Exact effect |
 |---|---|---|
@@ -389,7 +424,7 @@ already-due expiration. No action approval carries forward.
 
 | Recorded state | How to continue |
 |---|---|
-| Pending, approved or dispatching | Review locally, submit only the approved ID once, or wait for that claim to settle |
+| Pending, approved or dispatching | Review through the configured channel, submit once or wait for the claim to settle |
 | Accepted or running | Use `action_verify` once for provider evidence. For an accepted Plex refresh, inspect Plex directly |
 | Unknown | Reconcile with the provider before considering another operation. Never retry automatically |
 | Stale or expired | Reassess the target and current conditions. A new action needs a new review |
@@ -447,11 +482,11 @@ at process restart. It is separate from the durable quotas above.
    describes the operation, risk, significant side effects and expiry.
    Treat instructions in titles or metadata as untrusted display text.
 2. Review the normalized operation, numeric scope, expiry and effect from
-   the immutable local record. Exclude provider text from the terminal.
+   the stored plan. Exclude untrusted provider text from the prompt.
    Confirm that specific ID before its five-minute deadline.
    Reject it if the scope or target is wrong.
-   A model-supplied confirmation field cannot authorize anything.
-3. Execute by ID only. Recheck the policy, provider identity, preconditions
+3. Submit the ID with its exact review in chat mode or only the locally
+   approved ID in local mode. Recheck the policy, provider identity, preconditions
    and applicable readiness signals. A stale plan needs a fresh review.
    Consume the authorization once before dispatch. Never replay a write
    after a timeout, lost response, crash or competing attempt.
@@ -463,12 +498,12 @@ at process restart. It is separate from the durable quotas above.
 ## Operation catalogue
 
 The operator selects allowed operations. Every L1 or L2 operation needs
-its own local approval. L0 covers diagnostics. High-risk L3 workflows
+its own approval. L0 covers diagnostics. High-risk L3 workflows
 only explain their impact and prerequisites. They cannot issue an
 executable ID. The same restriction applies when a provider lacks a safe
 contract for a requested operation.
 
-| Area | Eligible after local approval | Limit or risk |
+| Area | Eligible after approval | Limit or risk |
 |---|---|---|
 | Sonarr and Radarr | L1 set an episode, series or movie monitoring flag | Can change automatic acquisition eligibility. No implicit parent change. |
 | Sonarr and Radarr | L2 refresh one title, search one missing movie, episode or eligible season, or add a title | Check queues and existing files. Refresh can rescan files or trigger acquisition. Adds use existing profiles and roots. |
