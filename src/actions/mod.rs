@@ -6,6 +6,7 @@ mod engine;
 mod journal;
 mod local;
 mod operation;
+mod readiness;
 
 use engine::Engine;
 use operation::{Op, Spec};
@@ -29,6 +30,7 @@ struct Settings {
     #[serde(default)]
     allow: Vec<String>,
     state_dir: Option<PathBuf>,
+    readiness_file: Option<PathBuf>,
     #[serde(default)]
     providers: BTreeMap<String, client::ProviderSettings>,
 }
