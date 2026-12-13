@@ -14,7 +14,7 @@ TARGET = {"target_id": 42}
 MATCH_TARGET = {**TARGET, "choice": 2}
 SESSION_TARGET = {"target_id": 7}
 
-KEY = "synthetic-plex-l3-key"
+KEY = "p" * 32
 MACHINE = "synthetic-plex-l3-machine"
 ROOT = "/synthetic-private-library"
 DIRECTORY = f"{ROOT}/Sample & Movie"
