@@ -59,6 +59,12 @@ operations! {
         "Approve the entire pending Seerr request as the management actor. This can acquire content immediately using server defaults.";
     RequestDecline, "seerr_decline_request", "seerr", "L2",
         "Decline the entire pending Seerr request as the management actor. The requester may be notified.";
+    SubtitleMovie, "bazarr_search_movie_subtitles", "bazarr", "L2",
+        "Search subtitle providers for one Radarr movie ID. Can reindex files and consume provider quota. No download.";
+    SubtitleEpisode, "bazarr_search_episode_subtitles", "bazarr", "L2",
+        "Search subtitle providers for one Sonarr episode ID. Can reindex files and consume provider quota. No download.";
+    CancelTranslation, "lingarr_cancel_translation", "lingarr", "L2",
+        "Cancel one pending translation. A racing worker may finish, write a file or incur charges. A completed job can be relabeled cancelled.";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +140,9 @@ impl Op {
     pub fn needs_readiness(self) -> bool {
         matches!(
             self,
-            Self::RequestMovie
+            Self::SubtitleMovie
+                | Self::SubtitleEpisode
+                | Self::RequestMovie
                 | Self::RequestSeason
                 | Self::RequestApprove
                 | Self::SeriesRefresh
@@ -149,7 +157,8 @@ impl Op {
     pub fn read_back(self) -> bool {
         matches!(
             self,
-            Self::RequestMovie
+            Self::CancelTranslation
+                | Self::RequestMovie
                 | Self::RequestSeason
                 | Self::RequestApprove
                 | Self::RequestDecline
@@ -163,6 +172,10 @@ impl Op {
 
     pub fn register(self, server: &mut Actions) -> Result<()> {
         let schema = match self {
+            Self::CancelTranslation => schema_for_input::<Target>(),
+
+            Self::SubtitleMovie | Self::SubtitleEpisode => schema_for_input::<Target>(),
+
             Self::RequestSeason => schema_for_input::<RequestSeason>(),
             Self::RequestMovie | Self::RequestApprove | Self::RequestDecline => {
                 schema_for_input::<Target>()
@@ -217,6 +230,18 @@ impl Op {
 
     fn parse_spec(self, value: Value) -> Result<Spec> {
         let (id, param) = match self {
+            Self::CancelTranslation => {
+                let input: Target =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                (input.target_id, None)
+            }
+
+            Self::SubtitleMovie | Self::SubtitleEpisode => {
+                let input: Target =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                (input.target_id, None)
+            }
+
             Self::RequestSeason => {
                 let input: RequestSeason =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
@@ -269,6 +294,24 @@ impl Op {
 impl Spec {
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
+            (Op::CancelTranslation, [media, kind, _, _, _, _])
+                if self.param.is_none() && matches!(kind, 0 | 1) =>
+            {
+                Ok(json!({
+                    "media_id":media, "media_type":if *kind==0{"movie"}else{"episode"},
+                    "expected_status":"pending","job_type":"translation"
+                }))
+            }
+
+            (Op::SubtitleMovie, [profile]) if self.param.is_none() => {
+                Ok(json!({"radarr_id":self.target,"subtitle_profile_id":profile}))
+            }
+            (Op::SubtitleEpisode, [series, season, episode, profile]) if self.param.is_none() => {
+                Ok(json!({
+                    "sonarr_episode_id":self.target,"sonarr_series_id":series,"season":season,"episode":episode,"subtitle_profile_id":profile
+                }))
+            }
+
             (Op::RequestMovie, [tmdb, 0]) if self.param.is_none() && *tmdb == self.target => {
                 Ok(json!({
                     "tmdb_id":tmdb, "media_type":"movie","limited_requester":true,"acquisition_risk":true,"is_4k":false
@@ -336,6 +379,10 @@ impl Spec {
 
     pub async fn prepare(self, engine: &Engine) -> Result<Prepared> {
         match self.op {
+            Op::CancelTranslation => super::cancel::prepare(self, engine).await,
+            Op::SubtitleMovie | Op::SubtitleEpisode => {
+                super::subtitles::prepare(self, engine).await
+            }
             Op::RequestMovie | Op::RequestSeason | Op::RequestApprove | Op::RequestDecline => {
                 super::seerr::prepare(self, engine).await
             }
@@ -353,6 +400,10 @@ impl Spec {
     }
     pub async fn dispatch(self, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
         match self.op {
+            Op::CancelTranslation => super::cancel::dispatch(self, engine, fresh).await,
+            Op::SubtitleMovie | Op::SubtitleEpisode => {
+                super::subtitles::dispatch(self, engine, fresh).await
+            }
             Op::RequestMovie | Op::RequestSeason | Op::RequestApprove | Op::RequestDecline => {
                 super::seerr::dispatch(self, engine, fresh).await
             }
@@ -370,6 +421,10 @@ impl Spec {
     }
     pub async fn verify(self, engine: &Engine, record: &Record) -> Result<Outcome> {
         match self.op {
+            Op::CancelTranslation => super::cancel::verify(self, engine, record).await,
+            Op::SubtitleMovie | Op::SubtitleEpisode => {
+                super::subtitles::verify(self, engine, record).await
+            }
             Op::RequestMovie | Op::RequestSeason | Op::RequestApprove | Op::RequestDecline => {
                 super::seerr::verify(self, engine, record).await
             }

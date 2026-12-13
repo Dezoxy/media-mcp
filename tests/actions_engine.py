@@ -57,9 +57,13 @@ class MockProvider:
                 if response is None:
                     handler.close_connection = True
                     return
-                body = json.dumps(response.payload).encode() if response.payload is not None else b""
+                if isinstance(response.payload, bytes):
+                    body, mime = response.payload, "text/plain"
+                else:
+                    body = json.dumps(response.payload).encode() if response.payload is not None else b""
+                    mime = "application/json"
                 handler.send_response(response.status)
-                handler.send_header("Content-Type", "application/json")
+                handler.send_header("Content-Type", mime)
                 handler.send_header("Content-Length", str(len(body)))
                 for key, value in (response.headers or {}).items():
                     handler.send_header(key, value)

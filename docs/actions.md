@@ -274,6 +274,36 @@ duplicate, quota and availability checks. Verification checks the recorded
 request state and scope. A failed handoff and an already completed request
 have distinct result codes. Check jobs, files and playback separately.
 
+## Subtitle provider searches and cancellation
+
+Configure the applicable provider tables with a URL and protected key
+file. Each action needs its own local approval.
+
+| Tool | `target_id` | Exact effect |
+|---|---|---|
+| `bazarr_search_movie_subtitles` | Radarr movie ID | Search configured providers for that movie |
+| `bazarr_search_episode_subtitles` | Sonarr episode ID | Search configured providers for that episode |
+| `lingarr_cancel_translation` | Lingarr translation request ID | Request cancellation of a pending file translation |
+
+A Bazarr provider search can consume quota and reindex media. Even though
+the request uses HTTP GET, only an approved execution can submit it.
+Require fresh readiness evidence and an available provider. Results say
+whether Bazarr reported any candidates. An empty result can also reflect
+provider failures. Candidate references stay private. A missing response
+leaves an unknown outcome. Verification never repeats the search.
+
+Lingarr requires the same movie or episode job in the latest 50 requests
+and the exact detail record. Pending translations alone qualify. Reject
+proofreading, active or finished work and any changed job or output.
+The worker can start or finish between the final check and cancellation.
+Lingarr can mark a completed job cancelled. A verified result confirms
+the observed status only. It cannot guarantee that no subtitle was written
+or that charges stopped. Inspect the provider when either matters.
+
+Download, translation and retry remain advisory. No tool can supply a
+subtitle path, select a provider handle or authorize spending on a
+translation.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates

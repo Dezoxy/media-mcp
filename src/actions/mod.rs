@@ -2,6 +2,7 @@
 mod acquire;
 mod advisory;
 mod arr;
+mod cancel;
 mod client;
 mod engine;
 mod journal;
@@ -9,6 +10,7 @@ mod local;
 mod operation;
 mod readiness;
 mod seerr;
+mod subtitles;
 
 use engine::Engine;
 use operation::{Op, Spec};
