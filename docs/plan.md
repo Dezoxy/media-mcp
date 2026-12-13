@@ -20,18 +20,18 @@ product changes in separate commits.
 
 ## Part C — Step details
 
-The first product step will implement a small set of bounded metadata
-requests to Flodni. Its verification will exercise the MCP entry point.
+The first product step implements bounded metadata
+requests to Flodni. The tests exercise the MCP entry point.
 
 ## Part D — Open questions
 
-The first transport and public project license are owner decisions.
+The project uses the MIT license. Authenticated Streamable HTTP will follow in a separate PR.
 
 ## Part E — Where the steps stand
 
 ### Where the project stands
 
-This baseline establishes repository tooling for the first product step.
+Four read-only tools are available over stdio.
 
 <!-- plan-progress: begin (written by "make plan-progress", never by hand) -->
 
@@ -39,6 +39,8 @@ This baseline establishes repository tooling for the first product step.
 
 | Finished | Step | Title | File |
 |---|---|---|---|
+| 2026-12-13 | S000 | Establish the public repository base | [S000.md](plan/steps/S000-S019/S000.md) |
+| 2026-12-13 | S001 | Add the read-only Flodni tools | [S001.md](plan/steps/S000-S019/S001.md) |
 
 ### In flight
 
