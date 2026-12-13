@@ -23,14 +23,18 @@ class MediaActionsProcess(unittest.TestCase):
         self.binary = Path(os.environ["MEDIA_MCP_BIN"]).resolve()
         self.process = None
         self.addCleanup(self.stop)
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            self.port = reservation.getsockname()[1]
+        # Keep the port claimed while subclasses start their fake providers.
+        # Linux can otherwise reuse this same port for the next bind to port 0.
+        self.reservation = self.enterContext(socket.socket())
+        self.reservation.bind(("127.0.0.1", 0))
+        self.port = self.reservation.getsockname()[1]
         self.bind = f"127.0.0.1:{self.port}"
 
     def environment(self, config="allow = []\n"):
         self.config_path.write_text(config, encoding="utf-8")
         self.config_path.chmod(0o600)
+        # Some negative startup tests use this environment without launch().
+        self.reservation.close()
         return {
             "HOME": str(self.home),
             "MEDIA_MCP_ACTIONS_BIND": self.bind,
@@ -48,6 +52,7 @@ class MediaActionsProcess(unittest.TestCase):
     def launch(self, args, environment, *, token=ACTION_TOKEN):
         """Start another HTTP mode when a test needs to compare listeners."""
         self.assertIsNone(self.process)
+        self.reservation.close()  # Diagnostic launches supply their own environment.
         self.token = token
         self.request_id = 0
         self.process = subprocess.Popen(

@@ -7,21 +7,26 @@ connector into the actions listener. TB-2 crosses from the local operator
 to the approval command and private SQLite journal. TB-3 crosses from
 the actions service to configured providers. Protect the owner's decision,
 provider credentials, stored state, private metadata, media availability,
-external service quotas and spending. These are design requirements.
+external service quotas and spending. TB-4 crosses from a trusted
+local health reporter to the actions service through a private file.
 No production environment is assumed.
 
 ### Threats and mitigations
 
-| ID | Boundary | Threat | Mitigation | Status | Evidence to require |
+| ID | Boundary | Threat | Mitigation | Status | Evidence and remaining checks |
 |---|---|---|---|---|---|
 | T-01 | TB-1 | Spoofed client or reused portal token | Separate loopback service, dedicated key, owner-only routing, exact bearer check | listener tested | HTTP process tests cover distinct credentials and isolation. Owner portal routing still needs verification |
 | T-02 | TB-1, TB-2 | A model or injected title grants itself authority | No approval tool, typed inputs and independent local confirmation of an exact plan | tested locally | Reject forged confirmations, modified targets and approvals after expiry |
 | T-03 | TB-2 | Tampering or replay after timeout, concurrent calls or a crash | Private journal, single atomic claim, bind policy and preconditions, leave uncertain outcomes unresolved | tested locally | Race two callers and reopen a journal after interrupted dispatch |
 | T-04 | TB-2 | Repudiation or excessive retention | Record sanitized state transitions and expire journal history after 30 days | tested locally | Check terminal events and retention without storing raw requests |
-| T-05 | TB-3 | Secret disclosure, wrong origin or hostile response | Fixed routes, service-specific credentials, no redirects or ambient proxies, bounded bodies and selected output | designed | Check headers, redaction and malformed provider replies |
-| T-06 | TB-1, TB-3 | Resource exhaustion or unbounded spending | Limit concurrency, time, call volume and scope. No paid translation execution | designed | Exercise quotas, oversize replies and unavailable operations |
-| T-07 | TB-3 | Wrong target or collateral effects | Revalidate identity and readiness. No path input, file replacement, destructive fallbacks or broad retries | designed | Change identity, queue or readiness between preview and execution |
-| T-08 | TB-3 | False claim of success after provider acceptance | Separate submission, verification and uncertainty | designed | Simulate stale job IDs, ambiguous responses and provider errors |
+| T-05 | TB-3 | Secret disclosure, wrong origin or hostile response | Fixed routes, service-specific credentials, no redirects or ambient proxies, bounded bodies and selected output | tested locally | Check headers, redaction and malformed provider replies |
+| T-06 | TB-1, TB-3 | Resource exhaustion or unbounded spending | Limit concurrency, time, call volume and scope. No paid translation execution | tested locally | Exercise quotas, oversize replies and unavailable operations |
+| T-07 | TB-3 | Wrong target or collateral effects | Revalidate identity and readiness. No path input, file replacement, destructive fallbacks or broad retries | tested locally | Change identity, queue or readiness between preview and execution |
+| T-08 | TB-3 | False claim of success after provider acceptance | Separate submission, verification and uncertainty | tested locally | Simulate stale job IDs, ambiguous responses and provider errors |
+| T-09 | TB-4 | Missing, stale or caller-controlled readiness | Private single-link file, trusted owner and ancestors, strict format, 30-second validity and recheck before dispatch | consumer tested | Exercise stale, future, malformed, unsafe and busy samples. Verify the actual reporter independently |
+
+See the [readiness checklist](../../action-readiness.md) for executable
+checks and the remaining environment-specific evidence.
 
 ### Invariants and review
 

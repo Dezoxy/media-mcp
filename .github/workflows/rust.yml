@@ -63,6 +63,10 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - run: docker buildx build --load --build-arg APP_VERSION=v2026.12.0 -t media-mcp:ci .
       - run: python3 scripts/smoke-image.py media-mcp:ci v2026.12.0
+      - name: Exercise packaged local approval and replay protection
+        run: |
+          docker build --iidfile "$RUNNER_TEMP/smoke-driver" tests/actions-smoke
+          python3 scripts/smoke-actions-image.py media-mcp:ci "$(cat "$RUNNER_TEMP/smoke-driver")"
       - &scan
         name: Block fixable critical vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

@@ -9,9 +9,13 @@ service and its local approval boundary.
 | Key | Audience | Question | Scope and selection | Update trigger | Visual verification |
 |---|---|---|---|---|---|
 | SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and upstream integrations. Deployment is omitted. | An integration or relationship changes | Reviewed in Structurizr Local |
-| OwnerActionsTarget | Owner, operator, engineer | How does the owner grant and run an exact provider action? | Owner portal and connector, actions instance, local approval CLI, SQLite journal and provider APIs. Diagnostics and deployment placement omitted. | Action access, approval, journal or provider boundary changes | Reviewed in Structurizr Local |
+| OwnerActionsTarget | Owner, operator, engineer | How does the owner grant and run an exact provider action? | Owner portal and connector, actions instance, local approval CLI, SQLite journal, local readiness reporter and provider APIs. Diagnostics and deployment placement omitted. | Action access, approval, readiness, journal or provider boundary changes | Reviewed in Structurizr Local |
 
 ## Decisions
+
+These records capture decisions at the time they were made. For the
+implemented action coverage and remaining deployment work see the
+[readiness checklist](../action-readiness.md).
 
 - [0001. Rust and read-only Flodni](decisions/0001-rust-and-read-only-flodni.md)
 - [0002. Delegate sign-in to the portal](decisions/0002-portal-authentication.md)
@@ -36,3 +40,6 @@ service and its local approval boundary.
 - [0021. Private action journal](decisions/0021-action-journal.md)
 - [0022. Asynchronous job verification](decisions/0022-job-verification.md)
 - [0023. Resource and spending limits](decisions/0023-action-limits.md)
+- [0024. Independent readiness evidence](decisions/0024-readiness-evidence.md)
+- [0025. Separate Seerr requester and management roles](decisions/0025-seerr-requesters.md)
+- [0026. Limits on subtitle operations](decisions/0026-subtitle-effects.md)

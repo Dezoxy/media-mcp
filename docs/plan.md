@@ -59,8 +59,14 @@ Deployment routing and credential provisioning remain separate work.
 
 Read-only diagnostics cover playback, libraries, imports, requests,
 subtitles and monitoring over stdio and HTTP. Movie and episode traces
-combine evidence from configured services. Publication requires a
-separately approved release tag.
+combine evidence from configured services.
+
+A separate owner process supports 22 locally approvable operations and
+13 advisory tools. Directory scans remain advisory. Each approval covers
+one plan and expires five minutes after planning. See the [actions
+guide](actions.md) and [readiness checklist](action-readiness.md) for
+limits and verification. Publication requires a separately approved release
+tag. Production routing, credentials and provider trials remain separate.
 
 <!-- plan-progress: begin (written by "make plan-progress", never by hand) -->
 
@@ -92,6 +98,7 @@ separately approved release tag.
 | 2026-12-13 | S021 | Plex maintenance | [S021.md](plan/steps/S020-S039/S021.md) |
 | 2026-12-13 | S022 | Cross-service remediation | [S022.md](plan/steps/S020-S039/S022.md) |
 | 2026-12-13 | S023 | Action observability | [S023.md](plan/steps/S020-S039/S023.md) |
+| 2026-12-13 | S024 | Execution readiness | [S024.md](plan/steps/S020-S039/S024.md) |
 
 ### In flight
 

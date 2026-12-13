@@ -10,6 +10,10 @@ For owner actions, run a separate process with
 configuration controls the enabled actions and advisory tools. Provider
 changes require [local approval](docs/actions.md#plans-and-local-approval)
 for each exact plan. Diagnostic modes have no action tools.
+Read the [actions readiness checklist](docs/action-readiness.md) before
+enabling the owner listener. It starts with an empty operation allowlist.
+The [operation catalogue](docs/actions.md#operation-catalogue) explains
+which changes can be approved and which stay advisory.
 
 ## Run locally
 
@@ -379,6 +383,8 @@ The container runs as UID and GID 65532. Choose a Flodni origin reachable
 from its network namespace. The HTTP listener still binds only to loopback.
 Publishing a Docker port alone will not make it reachable from a portal.
 Use a trusted connector sharing its network namespace for HTTP.
+The separate [packaged actions test](docs/action-readiness.md#test-the-packaged-approval-path)
+uses an isolated synthetic provider, local approval and replay checks.
 
 ## Releases
 
