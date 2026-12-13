@@ -13,8 +13,8 @@ read-only by default. See [README](README.md) and [the plan](docs/plan.md).
   metadata diagnostics. Bound time, memory, concurrency and result sizes.
 - Isolate optional actions in an owner-only process. Require fresh local
   approval for each exact action by default. Allow same-call confirmation only
-  in opt-in ChatGPT mode with the exact pending review and app-specific
-  **Always ask**. Restrict its actions route to the trusted integration.
+  in opt-in ChatGPT mode with the exact pending review and the owner-selected
+  connector permission (ADR 28). Restrict its actions route to the trusted integration.
   Never retry uncertain submissions automatically. Keep advisory operations
   ineligible to execute.
 - Ask the owner before changing auth, adding writes or deploying. Use a

@@ -494,6 +494,10 @@ fn plex_session(row: &Value) -> Value {
         .or_else(|| stream_decision(&media["subtitleDecision"]));
 
     let mut result = plex_item_fields(row);
+    // sessionKey is a transient numeric selector. Session.id stays private.
+    if let Some(key) = number(&row["sessionKey"]).filter(|n| (1..=i32::MAX as u64).contains(n)) {
+        result["session_key"] = json!(key);
+    }
     result["viewer"] = json!(label(&row["User"]["title"]));
     result["state"] = json!(choice(&player["state"], STATES));
     result["position_ms"] = json!(number(&row["viewOffset"]));
@@ -669,7 +673,7 @@ mod tests {
     #[test]
     fn plex_sessions_report_direct_play_and_skip_private_fields() {
         let response = json!({"MediaContainer":{"size":1,"Metadata":[{
-            "ratingKey":"41", "type":"episode", "title":"Pilot", "grandparentTitle":"Example Show",
+            "sessionKey":"17", "ratingKey":"41", "type":"episode", "title":"Pilot", "grandparentTitle":"Example Show",
             "parentIndex":1, "index":2, "viewOffset":1200, "duration":240000,
             "Player":{"state":"paused", "relayed":true, "address":"192.0.2.1"},
             "User":{"title":"Alex", "thumb":"https://example.test/avatar"},
@@ -679,6 +683,7 @@ mod tests {
         let report = summarize_plex_sessions(&response).unwrap();
         let row = &report["sessions"][0];
         assert_eq!(row["rating_key"], 41);
+        assert_eq!(row["session_key"], 17);
         assert_eq!(row["show_title"], "Example Show");
         assert_eq!(row["season_number"], 1);
         assert_eq!(row["episode_number"], 2);

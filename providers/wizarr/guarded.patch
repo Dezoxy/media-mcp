@@ -1,0 +1,727 @@
+diff --git a/app/blueprints/admin/routes.py b/app/blueprints/admin/routes.py
+index 56b8125..0511395 100644
+--- a/app/blueprints/admin/routes.py
++++ b/app/blueprints/admin/routes.py
+@@ -201,7 +201,11 @@ def invite():
+         host_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
+         link = f"{host_url}/j/{invite.code}"
+
+-        invitations = Invitation.query.order_by(Invitation.created.desc()).all()
++        invitations = (
++            Invitation.query.filter(Invitation.guarded_scope.is_(None))
++            .order_by(Invitation.created.desc())
++            .all()
++        )
+         return render_template(
+             "modals/invite.html",
+             link=link,
+@@ -278,7 +282,7 @@ def invite_table():
+             delete_pk = None
+         if delete_pk is not None:
+             invitation = db.session.get(Invitation, delete_pk)
+-            if invitation:
++            if invitation and invitation.guarded_scope is None:
+                 # CASCADE handles association-table cleanup
+                 db.session.delete(invitation)
+                 db.session.commit()
+@@ -288,12 +292,16 @@ def invite_table():
+     # ------------------------------------------------------------------
+     # Use selectinload for the collections. A joinedload of three collections
+     # in one SELECT gives a cartesian product (libraries x servers x users).
+-    query = Invitation.query.options(
+-        db.selectinload(Invitation.libraries).joinedload(Library.server),
+-        db.selectinload(Invitation.servers).selectinload(MediaServer.libraries),
+-        db.selectinload(Invitation.users),
+-        db.selectinload(Invitation.wizard_bundle),
+-    ).order_by(Invitation.created.desc(), Invitation.id.desc())
++    query = (
++        Invitation.query.filter(Invitation.guarded_scope.is_(None))
++        .options(
++            db.selectinload(Invitation.libraries).joinedload(Library.server),
++            db.selectinload(Invitation.servers).selectinload(MediaServer.libraries),
++            db.selectinload(Invitation.users),
++            db.selectinload(Invitation.wizard_bundle),
++        )
++        .order_by(Invitation.created.desc(), Invitation.id.desc())
++    )
+
+     # NOTE: If an invitation can point to *multiple* servers,
+     # Invitation.server_id won’t filter correctly.
+diff --git a/app/blueprints/api/api_routes.py b/app/blueprints/api/api_routes.py
+index 17e4d31..eb07894 100644
+--- a/app/blueprints/api/api_routes.py
++++ b/app/blueprints/api/api_routes.py
+@@ -3,10 +3,11 @@
+ import datetime
+ import hashlib
+ import logging
++import re
+ import traceback
+ from functools import wraps
+
+-from flask import Blueprint, request
++from flask import Blueprint, jsonify, request, url_for
+ from flask_login import current_user
+ from flask_restx import Resource, abort
+ from sqlalchemy import func
+@@ -21,6 +22,7 @@ from app.models import (
+     User,
+     WebAuthnCredential,
+ )
++from app.services import guarded_invites
+ from app.services.invites import create_invite
+ from app.services.media.service import (
+     delete_user,
+@@ -70,6 +72,9 @@ users_ns = api.namespace("users", description="User management operations")
+ invitations_ns = api.namespace(
+     "invitations", description="Invitation management operations"
+ )
++guarded_invitations_ns = api.namespace(
++    "guarded-invitations", description="Approval-bound Plex invitations"
++)
+ libraries_ns = api.namespace("libraries", description="Library information operations")
+ servers_ns = api.namespace("servers", description="Server information operations")
+ api_keys_ns = api.namespace("api-keys", description="API key management operations")
+@@ -648,7 +653,9 @@ class InvitationsListResource(Resource):
+         try:
+             logger.info("API: Listing all invitations")
+
+-            invitations = Invitation.query.all()
++            invitations = Invitation.query.filter(
++                Invitation.guarded_scope.is_(None)
++            ).all()
+             invitations_list = []
+
+             for invitation in invitations:
+@@ -854,7 +861,7 @@ class InvitationResource(Resource):
+         """Delete a specific invitation."""
+         # Find invitation first, outside try block
+         invitation = db.session.get(Invitation, invitation_id)
+-        if not invitation:
++        if not invitation or invitation.guarded_scope is not None:
+             abort(404, error="Invitation not found")
+             return None  # Type narrowing: unreachable but helps type checker
+
+@@ -873,6 +880,106 @@ class InvitationResource(Resource):
+             return {"error": "Internal server error"}, 500
+
+
++def _guarded_request(*ids, apply):
++    body = request.get_json(silent=True)
++    fields = {*ids, "revision"} if apply else set(ids)
++    if not isinstance(body, dict) or set(body) != fields:
++        raise ValueError
++    if any(
++        type(body[key]) is not int or not 1 <= body[key] <= 2**31 - 1 for key in ids
++    ):
++        raise ValueError
++    if apply and (
++        not isinstance(body["revision"], str)
++        or re.fullmatch(r"[a-f0-9]{64}", body["revision"]) is None
++    ):
++        raise ValueError
++    return body
++
++
++@guarded_invitations_ns.route("/create", defaults={"apply": True})
++@guarded_invitations_ns.route("/create/preview", defaults={"apply": False})
++class GuardedCreateResource(Resource):
++    @require_api_key
++    def post(self, apply):
++        try:
++            body = _guarded_request("server_id", "library_id", apply=apply)
++        except ValueError:
++            return {"error": "Invalid guarded request"}, 400
++        try:
++            if apply:
++                guarded_invites.lock_writes()
++            server, library, revision = guarded_invites.verified_scope(
++                body["server_id"], body["library_id"]
++            )
++            scope = {"server_id": server.id, "library_id": library.id}
++            if not apply:
++                return {**scope, "revision": revision}, 200
++            if body["revision"] != revision:
++                raise guarded_invites.GuardConflict
++            now = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
++            invitation = guarded_invites.create(server, library, revision, now)
++            link = url_for("public.invite", code=invitation.code)
++            if link != f"/j/{invitation.code}":
++                raise guarded_invites.GuardConflict
++            response = jsonify(
++                {
++                    **scope,
++                    "id": invitation.id,
++                    "created": int(now.timestamp()),
++                    "expires": int(
++                        invitation.expires.replace(tzinfo=datetime.UTC).timestamp()
++                    ),
++                    "unlimited": False,
++                    "url": link,
++                }
++            )
++            response.status_code = 201
++            response.headers["Cache-Control"] = "no-store"
++            db.session.commit()
++            return response
++        except guarded_invites.GuardConflict:
++            db.session.rollback()
++            return {"error": "Guarded invitation unavailable"}, 409
++        except Exception:
++            db.session.rollback()
++            return {"error": "Guarded invitation operation failed"}, 500
++
++
++@guarded_invitations_ns.route("/revoke", defaults={"apply": True})
++@guarded_invitations_ns.route("/revoke/preview", defaults={"apply": False})
++class GuardedRevokeResource(Resource):
++    @require_api_key
++    def post(self, apply):
++        try:
++            body = _guarded_request("id", apply=apply)
++        except ValueError:
++            return {"error": "Invalid guarded request"}, 400
++        try:
++            if apply:
++                guarded_invites.lock_writes()
++            invitation = db.session.get(Invitation, body["id"])
++            scope = guarded_invites.unused(invitation)
++            if not apply:
++                return {
++                    "id": invitation.id,
++                    "server_id": scope["server_id"],
++                    "library_id": scope["library_id"],
++                    "revision": scope["revision"],
++                }, 200
++            if body["revision"] != scope["revision"]:
++                raise guarded_invites.GuardConflict
++            db.session.delete(invitation)
++            db.session.commit()
++            return {"id": body["id"], "revoked": True}, 200
++        except guarded_invites.GuardConflict:
++            db.session.rollback()
++            return {"error": "Guarded invitation unavailable"}, 409
++        except Exception:
++            db.session.rollback()
++            return {"error": "Guarded invitation operation failed"}, 500
++
++
+ @libraries_ns.route("")
+ class LibrariesResource(Resource):
+     @api.doc("list_libraries", security="apikey")
+diff --git a/app/blueprints/public/routes.py b/app/blueprints/public/routes.py
+index 64b6455..dd9f81d 100644
+--- a/app/blueprints/public/routes.py
++++ b/app/blueprints/public/routes.py
+@@ -221,6 +221,23 @@ def join():
+         invitation = Invitation.query.filter(
+             db.func.lower(Invitation.code) == code.lower()
+         ).first()
++    if invitation is not None and invitation.guarded_scope is not None and token:
++        from app.services.guarded_invites import GuardConflict, redeem
++
++        try:
++            app = current_app._get_current_object()
++            # A fresh transaction inside redeem serializes against guarded revokes.
++            with app.app_context():
++                redeem(invitation.code, token)
++        except GuardConflict:
++            return _plex_login_error(code, _("This invitation is unavailable."), 409)
++        except Exception:
++            return _plex_login_error(
++                code, _("Contact your server admin to check your access."), 500
++            )
++        session["wizard_access"] = invitation.code
++        return redirect(url_for("wizard.start"))
++
+     valid, msg = (
+         is_invite_valid(code) if code else (False, "No invitation code provided")
+     )
+@@ -258,8 +275,6 @@ def join():
+         server = MediaServer.query.first()
+     server_type = server.server_type if server else None
+
+-    from flask import current_app
+-
+     if server_type == "plex":
+         plex_user = None
+         # run Plex OAuth invite immediately (blocking – we need the DB row afterwards)
+diff --git a/app/models.py b/app/models.py
+index 25fb7f7..fb93439 100644
+--- a/app/models.py
++++ b/app/models.py
+@@ -104,6 +104,7 @@ class Invitation(db.Model):
+     unlimited = db.Column(db.Boolean, nullable=True)
+     duration = db.Column(db.String, nullable=True)
+     specific_libraries = db.Column(db.String, nullable=True)
++    guarded_scope = db.Column(db.JSON(none_as_null=True), nullable=True)
+     plex_allow_sync = db.Column(db.Boolean, default=False, nullable=True)
+     plex_home = db.Column(db.Boolean, default=False, nullable=True)
+     plex_allow_channels = db.Column(db.Boolean, default=False, nullable=True)
+diff --git a/app/services/guarded_invites.py b/app/services/guarded_invites.py
+new file mode 100644
+index 0000000..d921775
+--- /dev/null
++++ b/app/services/guarded_invites.py
+@@ -0,0 +1,211 @@
++"""Approval-bound, at-most-once Plex invitations for the guarded API."""
++
++import hashlib
++import json
++import secrets
++from datetime import UTC, datetime, timedelta
++
++from sqlalchemy import text
++
++from app.extensions import db
++from app.models import (
++    Invitation,
++    Library,
++    MediaServer,
++    User,
++    invitation_servers,
++    invitation_users,
++)
++from app.services.invites import _generate_code
++
++
++class GuardConflict(Exception):
++    """The approved target or invitation is no longer available."""
++
++
++def lock_writes():
++    # SQLite is the pinned deployment's database. Acquire its writer lock
++    # before reading so scope checks, redemption claims and revoke serialize
++    # across workers, including ordinary server/library configuration writes.
++    if db.engine.dialect.name != "sqlite":
++        raise GuardConflict
++    db.session.execute(text("BEGIN IMMEDIATE"))
++
++
++def _digest(*parts):
++    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
++
++
++def verified_scope(server_id, library_id):
++    server = db.session.get(MediaServer, server_id)
++    library = db.session.get(Library, library_id)
++    if (
++        server is None
++        or not server.verified
++        or server.server_type != "plex"
++        or not server.api_key
++        or library is None
++        or library.server_id != server_id
++        or not library.enabled
++        or not library.external_id.isascii()
++        or not library.external_id.isdecimal()
++        or library.external_id.startswith("0")
++        or len(library.external_id) > 10
++    ):
++        raise GuardConflict
++    revision = _digest(
++        server.id,
++        server.created_at.isoformat(),
++        server.name,
++        server.url,
++        library.id,
++        library.external_id,
++        library.name,
++    )
++    return server, library, revision
++
++
++def create(server, library, revision, now):
++    code = _generate_code()
++    if Invitation.query.filter(db.func.lower(Invitation.code) == code.lower()).first():
++        raise GuardConflict
++    invitation = Invitation(
++        code=code,
++        created=now,
++        expires=now + timedelta(hours=24),
++        used=False,
++        unlimited=False,
++        duration="unlimited",
++        guarded_scope={
++            "server_id": server.id,
++            "library_id": library.id,
++            "scope_revision": revision,
++            "revision": secrets.token_hex(32),
++        },
++    )
++    invitation.servers.append(server)
++    invitation.libraries.append(library)
++    db.session.add(invitation)
++    db.session.flush()
++    return invitation
++
++
++def unused(invitation):
++    if (
++        invitation is None
++        or not invitation.guarded_scope
++        or invitation.guarded_scope.get("claimed")
++        or invitation.used
++        or invitation.used_at is not None
++        or invitation.used_by_id is not None
++        or invitation.users
++    ):
++        raise GuardConflict
++    pairs = invitation_servers.c
++    claims = db.session.execute(
++        db.select(pairs.used, pairs.used_at).where(pairs.invite_id == invitation.id)
++    ).all()
++    if any(used or used_at is not None for used, used_at in claims):
++        raise GuardConflict
++    return invitation.guarded_scope
++
++
++def redeem(code, token):
++    # A separate app context in the caller supplies a clean DB session.
++    # Resolve Plex identity before acquiring the writer lock.
++    from app.services.media.plex import PlexClient, oauth_account
++
++    username, email = oauth_account(token)
++    if not username or not email:
++        raise GuardConflict
++    lock_writes()
++    invitation = Invitation.query.filter_by(code=code).first()
++    scope = unused(invitation)
++    server, library, revision = verified_scope(scope["server_id"], scope["library_id"])
++    now = datetime.now(UTC).replace(tzinfo=None)
++    if (
++        revision != scope["scope_revision"]
++        or invitation.expires is None
++        or invitation.expires <= now
++        or invitation.unlimited is not False
++        or invitation.servers != [server]
++        or invitation.libraries != [library]
++        or User.query.filter_by(server_id=server.id, email=email).first() is not None
++    ):
++        raise GuardConflict
++
++    # Permanently reserve before issuing anything to Plex. A crash or uncertain
++    # write leaves the invitation consumed and cannot permit a second share.
++    pairs = invitation_servers.c
++    invitation.guarded_scope = {**scope, "claimed": True}
++    server_id, library_key, library_name = server.id, library.external_id, library.name
++    db.session.expunge(server)
++    db.session.commit()
++
++    client = PlexClient(media_server=server)
++    plex_server = client.server
++    section = plex_server.library.sectionByID(int(library_key))
++    if str(section.key) != library_key or section.title != library_name:
++        raise GuardConflict
++    # PlexAPI's standard resolver puts local keys and cloud IDs in the same
++    # lookup map. Resolve the exact local key in the selected server instead.
++    account = client.admin
++    machine = plex_server.machineIdentifier
++    shares = account.query(account.PLEXSERVERS.format(machineId=machine))
++    selected = [
++        item.get("id")
++        for item in shares[0]
++        if item.get("key") == library_key and item.get("title") == library_name
++    ]
++    if (
++        len(selected) != 1
++        or not selected[0]
++        or not selected[0].isascii()
++        or not selected[0].isdecimal()
++        or int(selected[0]) <= 0
++        or invitation.expires <= datetime.now(UTC).replace(tzinfo=None)
++    ):
++        raise GuardConflict
++    account.query(
++        account.FRIENDINVITE.format(machineId=machine),
++        account._session.post,
++        headers={"Content-Type": "application/json"},
++        json={
++            "server_id": machine,
++            "shared_server": {
++                "library_section_ids": [int(selected[0])],
++                "invited_email": email,
++            },
++            "sharing_settings": {
++                "allowSync": "0",
++                "allowCameraUpload": "0",
++                "allowChannels": "0",
++                "filterMovies": "",
++                "filterTelevision": "",
++                "filterMusic": "",
++            },
++        },
++    )
++    user = User(
++        token=token, email=email, username=username, code=code, server_id=server_id
++    )
++    db.session.add(user)
++    db.session.flush()
++    completed = datetime.now(UTC).replace(tzinfo=None)
++    db.session.execute(
++        invitation_servers.update()
++        .where(pairs.invite_id == invitation.id, pairs.server_id == server_id)
++        .values(used=True, used_at=completed)
++    )
++    db.session.execute(
++        invitation_users.insert().values(
++            invite_id=invitation.id,
++            user_id=user.id,
++            server_id=server_id,
++            used_at=completed,
++        )
++    )
++    invitation.used = True
++    invitation.used_at = completed
++    invitation.used_by = user
++    db.session.commit()
+diff --git a/app/services/invites.py b/app/services/invites.py
+index 2c100a3..90f13eb 100644
+--- a/app/services/invites.py
++++ b/app/services/invites.py
+@@ -386,6 +386,8 @@ def claim_invitation(
+     the same time. Both functions commit or roll back the session, so call
+     them when the session has no pending changes.
+     """
++    if inv.guarded_scope is not None:
++        return None  # The guarded Plex path makes a non-expiring claim.
+     now = _utc_now_naive()
+     if inv.unlimited or not server_ids:
+         return now
+diff --git a/migrations/versions/20261213_guarded_invitation.py b/migrations/versions/20261213_guarded_invitation.py
+new file mode 100644
+index 0000000..838819f
+--- /dev/null
++++ b/migrations/versions/20261213_guarded_invitation.py
+@@ -0,0 +1,27 @@
++"""Persist the approved scope and private revision of guarded invitations."""
++
++import sqlalchemy as sa
++from alembic import op
++
++revision = "20261213_guarded_invitation"
++down_revision = "20261201_admin_session_token"
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    op.add_column("invitation", sa.Column("guarded_scope", sa.JSON(none_as_null=True)))
++
++
++def downgrade():
++    # A guarded invitation must never become an ordinary invitation.
++    guarded = (
++        op.get_bind()
++        .execute(
++            sa.text("SELECT 1 FROM invitation WHERE guarded_scope IS NOT NULL LIMIT 1")
++        )
++        .first()
++    )
++    if guarded is not None:
++        raise RuntimeError("Clear guarded invitation records before downgrading")
++    op.drop_column("invitation", "guarded_scope")
+diff --git a/tests/test_guarded_invitations.py b/tests/test_guarded_invitations.py
+new file mode 100644
+index 0000000..1973ab3
+--- /dev/null
++++ b/tests/test_guarded_invitations.py
+@@ -0,0 +1,198 @@
++import hashlib
++import re
++from concurrent.futures import ThreadPoolExecutor
++from threading import Event
++from types import SimpleNamespace
++
++import pytest
++
++from app.models import ApiKey, Invitation, Library, MediaServer, User
++
++PREFIX = "/api/guarded-invitations"
++KEY = {"X-API-Key": "synthetic-guarded-key"}
++
++
++@pytest.fixture
++def scope(session, admin_user):
++    server = MediaServer(
++        name="Synthetic Plex",
++        url="https://plex.invalid",
++        api_key="synthetic-plex",
++        server_type="plex",
++        verified=True,
++    )
++    library = Library(server=server, name="Synthetic films", external_id="5")
++    session.add_all(
++        [
++            server,
++            library,
++            ApiKey(
++                name="Synthetic key",
++                key_hash=hashlib.sha256(KEY["X-API-Key"].encode()).hexdigest(),
++                created_by=admin_user,
++            ),
++        ]
++    )
++    session.commit()
++    return {"server_id": server.id, "library_id": library.id}
++
++
++def post(client, route, **body):
++    return client.post(PREFIX + route, headers=KEY, json=body)
++
++
++def create(client, scope):
++    preview = post(client, "/create/preview", **scope)
++    assert preview.status_code == 200
++    result = post(client, "/create", **preview.json)
++    assert result.status_code == 201
++    return result.json
++
++
++def test_create_and_revoke_contract(client, scope):
++    assert client.post(PREFIX + "/create/preview", json=scope).status_code == 401
++    assert (
++        post(client, "/create/preview", **{**scope, "unlimited": True}).status_code
++        == 400
++    )
++    result = create(client, scope)
++    assert result["expires"] - result["created"] == 86400
++    assert result["unlimited"] is False
++    assert re.fullmatch(r"/j/[A-Z0-9]{10}", result["url"])
++    assert client.get(result["url"]).status_code == 200
++    assert (
++        result["url"][3:].encode()
++        not in client.get("/api/invitations", headers=KEY).data
++    )
++    assert (
++        client.delete(f"/api/invitations/{result['id']}", headers=KEY).status_code
++        == 404
++    )
++    preview = post(client, "/revoke/preview", id=result["id"])
++    assert preview.status_code == 200
++    assert preview.json == {
++        **scope,
++        "id": result["id"],
++        "revision": preview.json["revision"],
++    }
++    assert (
++        post(client, "/revoke", id=result["id"], revision="0" * 64).status_code == 409
++    )
++    revoke = post(client, "/revoke", id=result["id"], revision=preview.json["revision"])
++    assert revoke.status_code == 200
++    assert revoke.json == {"id": result["id"], "revoked": True}
++    assert post(client, "/revoke/preview", id=result["id"]).status_code == 409
++
++
++def test_create_rechecks_missing_or_changed_library(client, session, scope):
++    preview = post(client, "/create/preview", **scope).json
++    library = session.get(Library, scope["library_id"])
++    library.name = "Changed synthetic scope"
++    session.commit()
++    assert post(client, "/create", **preview).status_code == 409
++    session.delete(library)
++    session.commit()
++    assert post(client, "/create", **preview).status_code == 409
++    assert Invitation.query.count() == 0
++
++
++def test_redemption_never_falls_back_when_scope_disappears(
++    client, session, scope, monkeypatch
++):
++    result = create(client, scope)
++    library = session.get(Library, scope["library_id"])
++    session.delete(library)
++    session.commit()
++    monkeypatch.setattr(
++        "app.services.media.plex.oauth_account",
++        lambda _: ("synthetic", "plex@test.invalid"),
++    )
++    assert (
++        client.post(
++            "/join", data={"code": result["url"][3:], "token": "test"}
++        ).status_code
++        == 409
++    )
++
++
++@pytest.mark.parametrize("uncertain", [False, True])
++def test_claim_wins_race_and_remains_consumed(
++    app, client, session, scope, monkeypatch, uncertain
++):
++    result = create(client, scope)
++    preview = post(client, "/revoke/preview", id=result["id"]).json
++    entering_plex = Event()
++    release_plex = Event()
++    payloads = []
++
++    def query(url, method=None, **options):
++        if method is None:
++            return [
++                [
++                    {"id": "91", "key": "5", "title": "Synthetic films"},
++                    {"id": "5", "key": "6", "title": "Other films"},
++                ]
++            ]
++        payloads.append(options["json"])
++        entering_plex.set()
++        assert release_plex.wait(5)
++        if uncertain:
++            raise TimeoutError
++        return None
++
++    plex_server = SimpleNamespace(
++        machineIdentifier="synthetic",
++        library=SimpleNamespace(
++            sectionByID=lambda key: SimpleNamespace(key=key, title="Synthetic films")
++        ),
++    )
++    admin = SimpleNamespace(
++        PLEXSERVERS="sections/{machineId}",
++        FRIENDINVITE="share/{machineId}",
++        query=query,
++        _session=SimpleNamespace(post=object()),
++    )
++    monkeypatch.setattr(
++        "app.services.media.plex.oauth_account",
++        lambda _: ("synthetic", "plex@test.invalid"),
++    )
++    monkeypatch.setattr(
++        "app.services.media.plex.PlexClient",
++        lambda **_: SimpleNamespace(server=plex_server, admin=admin),
++    )
++
++    def redeem():
++        return app.test_client().post(
++            "/join", data={"code": result["url"][3:], "token": "test"}
++        )
++
++    with ThreadPoolExecutor(max_workers=1) as pool:
++        future = pool.submit(redeem)
++        try:
++            assert entering_plex.wait(5)
++            assert (
++                post(
++                    client, "/revoke", id=result["id"], revision=preview["revision"]
++                ).status_code
++                == 409
++            )
++            assert redeem().status_code == 409
++        finally:
++            release_plex.set()
++        assert future.result(timeout=5).status_code == (500 if uncertain else 302)
++
++    assert redeem().status_code == 409
++    session.expire_all()
++    saved = session.get(Invitation, result["id"])
++    assert saved.used is not uncertain
++    assert User.query.filter_by(server_id=scope["server_id"]).count() == int(
++        not uncertain
++    )
++    if not uncertain:
++        assert saved.used_by in saved.users
++    assert len(payloads) == 1
++    assert payloads[0]["shared_server"]["library_section_ids"] == [91]
++    assert all(
++        payloads[0]["sharing_settings"][name] == "0"
++        for name in ("allowSync", "allowChannels", "allowCameraUpload")
++    )

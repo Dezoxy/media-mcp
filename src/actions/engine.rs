@@ -75,6 +75,9 @@ impl Engine {
         let mut required: BTreeSet<_> = allowed.iter().map(|op| op.provider()).collect();
         for op in &allowed {
             match op {
+                Op::Warm | Op::Evict | Op::Repair => {
+                    required.extend(["sonarr", "radarr"]);
+                }
                 Op::ProbeEpisode | Op::ScrapeEpisode => {
                     required.insert("sonarr");
                 }
@@ -187,7 +190,7 @@ impl Engine {
 
     fn check_readiness(&self, op: Op) -> Result<()> {
         if op.needs_readiness() {
-            super::readiness::check(self.readiness_file.as_deref(), now()?)?;
+            super::readiness::check(self.readiness_file.as_deref(), now()?, op)?;
         }
         Ok(())
     }
@@ -201,10 +204,18 @@ impl Engine {
             .await
             .map_err(|_| "planning timed out")??;
         let binding = self.binding(spec, &prepared)?;
+        // Selected titles are display-only. The journal stores numeric scope,
+        // and the digest binds both names and the provider identity.
+        let candidate = (spec.op == Op::PlexMatch)
+            .then(|| json!({"title":prepared.evidence["target"]["name"],"year":prepared.evidence["target"]["year"]}));
         let record = self
             .db(move |db, t| db.propose(spec, &binding, &prepared.scope, t))
             .await?;
-        self.describe(&record)
+        let mut description = self.describe(&record)?;
+        if let Some(candidate) = candidate {
+            description["selected_candidate"] = candidate;
+        }
+        Ok(description)
     }
 
     fn describe(&self, record: &Record) -> Result<Value> {
@@ -318,7 +329,14 @@ impl Engine {
             _ => Outcome::new(State::Stale, "revalidation_failed"),
         };
         let read_back = record.spec.op.read_back() && result.state == State::Accepted;
-        let saved = self.finish(record, result).await?;
+        let mut result = result;
+        let delivery = result.delivery.take();
+        let mut saved = self.finish(record, result).await?;
+        if saved["state"] == "verified"
+            && let Some(delivery) = delivery
+        {
+            saved["delivery"] = delivery;
+        }
         // Persist the provider acknowledgment before an independent read.
         if read_back && let Ok(observed) = self.verify(plan.id).await {
             return Ok(observed);

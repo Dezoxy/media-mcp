@@ -33,7 +33,9 @@ binary as diagnostics. A dedicated owner-only portal route and local
 connector reach its separate loopback HTTP listener with a dedicated bearer
 credential. With the default local mode, MCP clients request plans and
 execute plans granted by the local owner CLI in the private SQLite journal.
-In the opt-in ChatGPT mode, the trusted ChatGPT app prompts with **Always ask**.
+In the opt-in ChatGPT mode, the owner chooses per-call prompts or delegates
+confirmation to the client under [ADR
+0028](../decisions/0028-explicit-high-risk-operations.md).
 The actions instance matches the exact review against the pending plan
 and claims it in the same execution request. See
 [ADR 0027](../decisions/0027-chatgpt-action-confirmation.md) for the risks

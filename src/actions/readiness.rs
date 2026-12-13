@@ -18,7 +18,7 @@ struct Evidence {
     maintenance_clear: bool,
 }
 
-pub(super) fn check(path: Option<&Path>, now: i64) -> Result<()> {
+pub(super) fn check(path: Option<&Path>, now: i64, op: super::Op) -> Result<()> {
     let path = path.ok_or(DENIED)?;
     // Refuse unsafe ancestors, links, FIFOs and non-private snapshots.
     let trusted = super::journal::trusted_path(path)?;
@@ -48,7 +48,7 @@ pub(super) fn check(path: Option<&Path>, now: i64) -> Result<()> {
     }
     let sample: Evidence = serde_json::from_slice(&bytes).map_err(|_| DENIED)?;
     if !(now.saturating_sub(30)..=now).contains(&sample.observed_at)
-        || !sample.playback_idle
+        || (!sample.playback_idle && op != super::Op::PlexStop)
         || !sample.storage_healthy
         || !sample.maintenance_clear
     {

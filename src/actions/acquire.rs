@@ -256,6 +256,7 @@ fn search_job(response: &Value, request: &Value) -> Result<i64> {
 
 fn with_job(state: State, job: i64, note: &'static str) -> Outcome {
     Outcome {
+        delivery: None,
         state,
         job: Some(job),
         job_started_at: None,

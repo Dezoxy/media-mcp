@@ -196,7 +196,7 @@ fn corroborate_stub(
     check_episode_coordinates(observed, scope)
 }
 
-async fn resolve_target(spec: Spec, engine: &Engine) -> Result<Prepared> {
+pub(super) async fn resolve_target(spec: Spec, engine: &Engine) -> Result<Prepared> {
     let app = app(spec.op)?;
     let (arr_name, resource, history_filter, list_type, stub_type) = match app {
         App::Radarr => ("radarr", "movie", "movieIds", "movies", "movie"),
@@ -400,6 +400,7 @@ async fn dispatch_probe(provider: &Provider, hash: &str, fresh: &Prepared) -> Re
 
 fn scrape_outcome(state: State, job: i64, started_at: i64, note: &'static str) -> Outcome {
     Outcome {
+        delivery: None,
         state,
         job: Some(job),
         job_started_at: Some(started_at),

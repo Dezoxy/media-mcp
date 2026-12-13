@@ -17,6 +17,7 @@ use super::Result;
 pub(super) struct ProviderSettings {
     url: String,
     api_key_file: PathBuf,
+    invitation_origin: Option<String>,
     requester_id: Option<i32>,
     quality_profile_id: Option<i32>,
     root_folder_id: Option<i32>,
@@ -26,6 +27,7 @@ pub(super) struct ProviderSettings {
 pub(super) struct Provider {
     pub url: String,
     pub token: String,
+    pub invitation_origin: Option<String>,
     client: Client,
     service: String,
     requester: Option<i64>,
@@ -74,6 +76,26 @@ impl Provider {
             _ => return Err("positive profile and root IDs are required only for add operations"),
         };
         crate::config::validate_origin(&config.url)?;
+        let invitation_origin = match (
+            service == "wizarr" && allowed.contains(&Op::WizCreate),
+            config.invitation_origin,
+        ) {
+            (true, Some(origin)) if origin.starts_with("https://") => {
+                crate::config::validate_origin(&origin)?;
+                Some(origin.trim_end_matches('/').to_owned())
+            }
+            (false, None) => None,
+            _ => return Err("configure HTTPS invitation origin only for guarded creation"),
+        };
+        if service == "recovery"
+            && reqwest::Url::parse(&config.url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .as_deref()
+                != Some("127.0.0.1")
+        {
+            return Err("recovery requires IPv4 loopback");
+        }
         let token = crate::config::read_token(&base.join(config.api_key_file))?;
         let client = Client::builder()
             .no_proxy()
@@ -86,6 +108,7 @@ impl Provider {
         Ok(Self {
             url: config.url.trim_end_matches('/').to_owned(),
             token,
+            invitation_origin,
             client,
             defaults,
             service: service.to_owned(),
@@ -161,7 +184,9 @@ impl Provider {
                 "/api/library/list" | "/api/torrents/health" => {
                     request.timeout(Duration::from_secs(15))
                 }
-                "/api/library/probe" => request.timeout(Duration::from_secs(80)),
+                "/api/library/probe" | "/api/library/file-action/repair" => {
+                    request.timeout(Duration::from_secs(80))
+                }
                 _ => request,
             }
         } else if self.service == "plex" {
@@ -169,7 +194,24 @@ impl Provider {
                 .header("X-Plex-Token", key)
                 .header("Accept", "application/json")
         } else {
-            request.header("X-Api-Key", key)
+            let request = request.header("X-Api-Key", key);
+            let request = if self.service == "recovery" {
+                request.timeout(Duration::from_secs(12))
+            } else if self.service == "bazarr" && path.ends_with("/guarded") {
+                request.timeout(Duration::from_secs(65))
+            } else {
+                request
+            };
+            if self.service == "lingarr"
+                && matches!(
+                    path,
+                    "/api/GuardedTranslation/start" | "/api/GuardedTranslation/retry"
+                )
+            {
+                request.timeout(Duration::from_secs(80))
+            } else {
+                request
+            }
         };
         if let Some(value) = body {
             let bytes = serde_json::to_vec(value).map_err(|_| "invalid provider request")?;

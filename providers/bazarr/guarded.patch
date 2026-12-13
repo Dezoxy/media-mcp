@@ -1,0 +1,540 @@
+diff --git a/bazarr/api/providers/providers_episodes.py b/bazarr/api/providers/providers_episodes.py
+index 3555d29..bea2d2a 100644
+--- a/bazarr/api/providers/providers_episodes.py
++++ b/bazarr/api/providers/providers_episodes.py
+@@ -6,6 +6,7 @@ from api.utils import JsonObject
+
+ import os
+
++from flask import request
+ from flask_restx import Resource, Namespace, reqparse, fields, marshal
+
+ from app.database import TableEpisodes, TableShows, database, select, get_subtitles
+@@ -13,6 +14,7 @@ from utilities.path_mappings import path_mappings
+ from app.get_providers import get_providers
+ from subtitles.manual import manual_search, episode_manually_download_specific_subtitle
+ from subtitles.indexer.series import store_subtitles, list_missing_subtitles
++from subtitles.guarded_download import GuardedDownloadError, guarded_download, remember_candidates
+ from subtitles.language_utils import has_unindexed_external_subtitle
+
+ from ..utils import authenticate, normalize_flag_token
+@@ -27,6 +29,7 @@ class ProviderEpisodes(Resource):
+
+     get_response_model = api_ns_providers_episodes.model('ProviderEpisodesGetResponse', {
+         'dont_matches': fields.List(fields.String),
++        'guarded_candidate_id': fields.Integer(),
+         'forced': fields.String(),
+         'hearing_impaired': fields.String(),
+         'language': fields.String(),
+@@ -94,6 +97,7 @@ class ProviderEpisodes(Resource):
+         data = manual_search(episodePath, profileId, providers_list, sceneName, title, 'series')
+         if isinstance(data, str):
+             return data, 500
++        remember_candidates(data, 'series', sonarrEpisodeId, episodePath, profileId)
+         return cast(JsonObject, marshal(data, self.get_response_model, envelope='data'))
+
+     post_request_parser = reqparse.RequestParser()
+@@ -126,3 +130,26 @@ class ProviderEpisodes(Resource):
+                                                     job_id=None)
+
+         return '', 204
++
++
++@api_ns_providers_episodes.route('providers/episodes/guarded')
++class GuardedProviderEpisodes(Resource):
++    @authenticate
++    def get(self):
++        """Preview a candidate from the existing approved provider search."""
++        try:
++            return guarded_download('series', request.args.get('episodeid', type=int),
++                                    request.args.get('candidateid', type=int))
++        except GuardedDownloadError as error:
++            return {'code': error.code}, error.status
++
++    @authenticate
++    def post(self):
++        """Download and publish exactly the previewed candidate."""
++        data = request.get_json(silent=True)
++        if not isinstance(data, dict) or set(data) != {'episodeid', 'candidateid', 'fingerprint'} or not data['fingerprint']:
++            return {'code': 'invalid_scope'}, 400
++        try:
++            return guarded_download('series', data['episodeid'], data['candidateid'], data['fingerprint'])
++        except GuardedDownloadError as error:
++            return {'code': error.code}, error.status
+diff --git a/bazarr/api/providers/providers_movies.py b/bazarr/api/providers/providers_movies.py
+index 57d3877..faec91e 100644
+--- a/bazarr/api/providers/providers_movies.py
++++ b/bazarr/api/providers/providers_movies.py
+@@ -6,6 +6,7 @@ from api.utils import JsonObject
+
+ import os
+
++from flask import request
+ from flask_restx import Resource, Namespace, reqparse, fields, marshal
+
+ from app.database import TableMovies, database, select, get_subtitles
+@@ -13,6 +14,7 @@ from utilities.path_mappings import path_mappings
+ from app.get_providers import get_providers
+ from subtitles.manual import manual_search, movie_manually_download_specific_subtitle
+ from subtitles.indexer.movies import store_subtitles_movie, list_missing_subtitles_movies
++from subtitles.guarded_download import GuardedDownloadError, guarded_download, remember_candidates
+ from subtitles.language_utils import has_unindexed_external_subtitle
+
+ from ..utils import authenticate, normalize_flag_token
+@@ -28,6 +30,7 @@ class ProviderMovies(Resource):
+
+     get_response_model = api_ns_providers_movies.model('ProviderMoviesGetResponse', {
+         'dont_matches': fields.List(fields.String),
++        'guarded_candidate_id': fields.Integer(),
+         'forced': fields.String(),
+         'hearing_impaired': fields.String(),
+         'language': fields.String(),
+@@ -93,6 +96,7 @@ class ProviderMovies(Resource):
+         data = manual_search(moviePath, profileId, providers_list, sceneName, title, 'movie')
+         if isinstance(data, str):
+             return data, 500
++        remember_candidates(data, 'movie', radarrId, moviePath, profileId)
+         return cast(JsonObject, marshal(data, self.get_response_model, envelope='data'))
+
+     post_request_parser = reqparse.RequestParser()
+@@ -123,3 +127,26 @@ class ProviderMovies(Resource):
+                                                   job_id=None)
+
+         return '', 204
++
++
++@api_ns_providers_movies.route('providers/movies/guarded')
++class GuardedProviderMovies(Resource):
++    @authenticate
++    def get(self):
++        """Preview a candidate from the existing approved provider search."""
++        try:
++            return guarded_download('movie', request.args.get('radarrid', type=int),
++                                    request.args.get('candidateid', type=int))
++        except GuardedDownloadError as error:
++            return {'code': error.code}, error.status
++
++    @authenticate
++    def post(self):
++        """Download and publish exactly the previewed candidate."""
++        data = request.get_json(silent=True)
++        if not isinstance(data, dict) or set(data) != {'radarrid', 'candidateid', 'fingerprint'} or not data['fingerprint']:
++            return {'code': 'invalid_scope'}, 400
++        try:
++            return guarded_download('movie', data['radarrid'], data['candidateid'], data['fingerprint'])
++        except GuardedDownloadError as error:
++            return {'code': error.code}, error.status
+diff --git a/bazarr/subtitles/guarded_download.py b/bazarr/subtitles/guarded_download.py
+new file mode 100644
+index 0000000..f746fd4
+--- /dev/null
++++ b/bazarr/subtitles/guarded_download.py
+@@ -0,0 +1,259 @@
++"""Download one candidate already returned by a manual search."""
++
++import copy
++import hashlib
++import json
++import logging
++import os
++import re
++import secrets
++import stat
++import tempfile
++import threading
++import time
++from dataclasses import dataclass
++
++import pysrt
++
++from app.config import settings
++from app.database import TableEpisodes, TableMovies, TableShows, database, get_subtitles, select
++from app.get_providers import get_enabled_providers, get_providers
++from utilities.path_mappings import path_mappings
++from .cache import subtitle_cache
++from .pool import _get_pool, update_pools
++
++_TTL = 300
++_MAX_CANDIDATES = 256
++_MAX_BYTES = 1024 * 1024
++_MAX_ID = 2147483647
++_PROVIDER = re.compile(r'[a-z][a-z0-9_]{0,39}')
++_LANGUAGE = re.compile(r'[a-z]{2}')
++_FINGERPRINT = re.compile(r'[0-9a-f]{64}')
++_EXTENSIONS = {'.srt', '.ass', '.ssa', '.vtt', '.sub', '.idx', '.sup', '.smi', '.txt', '.ttml', '.dfxp'}
++
++
++class GuardedDownloadError(Exception):
++    def __init__(self, status, code):
++        super().__init__(code)
++        self.status = status
++        self.code = code
++
++
++@dataclass(frozen=True)
++class Candidate:
++    media_type: str
++    media_id: int
++    path_identity: tuple
++    profile_id: int | None
++    provider: str
++    language: str
++    language3: str
++    forced: bool
++    hi: bool
++    subtitle: object
++    nonce: str
++    expires: float
++
++
++_candidates = {}
++_cache_lock = threading.Lock()
++_download_lock = threading.Lock()
++_next_id = 1 + secrets.randbelow(_MAX_ID // 2)
++
++
++def _enabled():
++    return os.name == 'posix' and os.environ.get('BAZARR_GUARDED_DOWNLOAD') == '1'
++
++
++def _path_identity(path):
++    if not os.path.isabs(path) or os.path.realpath(os.path.dirname(path)) != os.path.dirname(path):
++        raise GuardedDownloadError(409, 'unsupported_library_path')
++    video_stat = os.stat(path)
++    if not stat.S_ISREG(video_stat.st_mode):
++        raise GuardedDownloadError(409, 'media_unavailable')
++    return path, os.path.realpath(path), video_stat.st_dev, video_stat.st_ino, video_stat.st_size, video_stat.st_mtime_ns
++
++
++def remember_candidates(data, media_type, media_id, video_path, profile_id):
++    """Assign numeric IDs only to candidates from a successful existing search."""
++    global _next_id
++    if not _enabled():
++        return
++    try:
++        identity = _path_identity(video_path)
++    except (OSError, GuardedDownloadError):
++        return
++    now = time.monotonic()
++    with _cache_lock:
++        for candidate_id in [key for key, item in _candidates.items() if item.expires <= now]:
++            del _candidates[candidate_id]
++        for result in data[:20]:
++            if _next_id > _MAX_ID:
++                return
++            subtitle = subtitle_cache.get(result['subtitle'])
++            if subtitle is None:
++                continue
++            try:
++                subtitle = copy.deepcopy(subtitle)
++                language = subtitle.language
++                provider = subtitle.provider_name
++                alpha2 = language.alpha2
++                alpha3 = language.alpha3
++                forced = bool(language.forced)
++                hi = bool(subtitle.hearing_impaired or language.hi)
++                if (not _PROVIDER.fullmatch(provider) or not _LANGUAGE.fullmatch(alpha2) or
++                        language.country or language.script or (forced and hi) or
++                        provider in {'embeddedsubtitles', 'whisperai'}):
++                    continue
++            except Exception:
++                # Some provider candidates lack a standard language or cannot be copied.
++                continue
++            if len(_candidates) >= _MAX_CANDIDATES:
++                del _candidates[next(iter(_candidates))]
++            _candidates[_next_id] = Candidate(media_type, media_id, identity, profile_id, provider, alpha2,
++                                               alpha3, forced, hi, subtitle, secrets.token_hex(16), now + _TTL)
++            result['guarded_candidate_id'] = _next_id
++            _next_id += 1
++
++
++def _media(media_type, media_id):
++    if media_type == 'movie':
++        row = database.execute(select(TableMovies.path, TableMovies.profileId)
++                               .where(TableMovies.radarrId == media_id)).first()
++        return (path_mappings.path_replace_movie(row.path), row.profileId) if row and row.path else None
++    row = database.execute(select(TableEpisodes.path, TableShows.profileId)
++                           .select_from(TableEpisodes).join(TableShows)
++                           .where(TableEpisodes.sonarrEpisodeId == media_id)).first()
++    return (path_mappings.path_replace(row.path), row.profileId) if row and row.path else None
++
++
++def _ensure_missing(path, candidate):
++    indexed = (get_subtitles(radarr_id=candidate.media_id) if candidate.media_type == 'movie'
++               else get_subtitles(sonarr_episode_id=candidate.media_id))
++    if any(item.get('code2') == candidate.language or item.get('code3') == candidate.language3 for item in indexed):
++        raise GuardedDownloadError(409, 'track_exists')
++    root = os.path.splitext(os.path.basename(path))[0].casefold()
++    prefixes = (f'{root}.{candidate.language}', f'{root}.{candidate.language3}')
++    with os.scandir(os.path.dirname(path)) as entries:
++        for entry in entries:
++            base, extension = os.path.splitext(entry.name.casefold())
++            if extension in _EXTENSIONS and (base == root or any(
++                    base == prefix or base.startswith((prefix + '.', prefix + '-')) for prefix in prefixes)):
++                raise GuardedDownloadError(409, 'track_exists')
++
++
++def _resolve(media_type, media_id, candidate_id, candidate=None):
++    if candidate is None:
++        with _cache_lock:
++            candidate = _candidates.get(candidate_id)
++    if (candidate is None or candidate.expires <= time.monotonic() or
++            (candidate.media_type, candidate.media_id) != (media_type, media_id)):
++        raise GuardedDownloadError(404, 'candidate_unavailable')
++    media = _media(media_type, media_id)
++    if media is None:
++        raise GuardedDownloadError(404, 'target_unavailable')
++    path, profile_id = media
++    if _path_identity(path) != candidate.path_identity or profile_id != candidate.profile_id:
++        raise GuardedDownloadError(409, 'scope_changed')
++    if settings.general.single_language or settings.general.subfolder != 'current':
++        raise GuardedDownloadError(409, 'unsupported_output_settings')
++    if candidate.provider not in get_enabled_providers():
++        raise GuardedDownloadError(409, 'provider_unavailable')
++    _ensure_missing(path, candidate)
++    tag = '.forced' if candidate.forced else '.hi' if candidate.hi else ''
++    destination = f'{os.path.splitext(path)[0]}.{candidate.language}{tag}.srt'
++    fingerprint = hashlib.sha256(json.dumps((candidate.nonce, candidate_id, media_type, media_id,
++                                             candidate.path_identity, profile_id, destination)).encode()).hexdigest()
++    return candidate, destination, {'id': media_id, 'candidateId': candidate_id, 'provider': candidate.provider,
++                                     'language': candidate.language, 'forced': candidate.forced,
++                                     'hearingImpaired': candidate.hi, 'fingerprint': fingerprint}
++
++
++@update_pools
++def _download(candidate, media_type, profile_id):
++    subtitle = copy.deepcopy(candidate.subtitle)
++    subtitle.content = None
++    subtitle._is_valid = False
++    subtitle.mods = []
++    subtitle.use_original_format = False
++    try:
++        # Invoke just the cached candidate's provider once, without the shared pool's retry loop.
++        if candidate.provider not in (get_providers() or ()):
++            raise GuardedDownloadError(409, 'provider_unavailable')
++        provider_pool = _get_pool(media_type, profile_id)
++        if (candidate.provider in provider_pool.discarded_providers or
++                not provider_pool.blacklist.is_valid(candidate.provider, subtitle) or
++                not provider_pool.ban_list.is_valid(subtitle)):
++            raise GuardedDownloadError(409, 'candidate_blocked')
++        provider_pool[candidate.provider].download_subtitle(subtitle)
++        if not subtitle.content or len(subtitle.content) > _MAX_BYTES or not subtitle.is_valid():
++            raise GuardedDownloadError(502, 'invalid_subtitle')
++        subtitle.normalize()
++        content = subtitle.get_modified_content(format='srt')
++        if not content or len(content) > _MAX_BYTES:
++            raise GuardedDownloadError(502, 'invalid_subtitle')
++        try:
++            cues = pysrt.from_string(content.decode('utf-8-sig'), error_handling=pysrt.ERROR_RAISE)
++        except (UnicodeError, pysrt.Error):
++            raise GuardedDownloadError(502, 'invalid_subtitle') from None
++        if not cues or not all(cue.text.strip() and cue.end > cue.start for cue in cues):
++            raise GuardedDownloadError(502, 'invalid_subtitle')
++        return content
++    except GuardedDownloadError:
++        raise
++    except Exception:
++        logging.exception('Guarded subtitle provider failed')
++        raise GuardedDownloadError(502, 'provider_failed') from None
++
++
++def _publish(destination, content):
++    folder = os.path.dirname(destination)
++    fd, temporary = tempfile.mkstemp(prefix='.guarded-subtitle-', dir=folder)
++    try:
++        with os.fdopen(fd, 'wb') as stream:
++            stream.write(content)
++            if settings.general.chmod_enabled:
++                os.fchmod(stream.fileno(), int(settings.general.chmod, 8))
++            else:
++                os.fchmod(stream.fileno(), 0o644)
++        try:
++            os.link(temporary, destination, follow_symlinks=False)
++        except FileExistsError:
++            raise GuardedDownloadError(409, 'track_exists') from None
++    finally:
++        try:
++            os.unlink(temporary)
++        except OSError:
++            logging.warning('Could not remove a guarded subtitle temporary file', exc_info=True)
++
++
++def guarded_download(media_type, media_id, candidate_id, fingerprint=None):
++    if not _enabled():
++        raise GuardedDownloadError(503, 'disabled')
++    if (type(media_id) is not int or type(candidate_id) is not int or
++            not (0 < media_id <= _MAX_ID and 0 < candidate_id <= _MAX_ID) or
++            (fingerprint is not None and (not isinstance(fingerprint, str) or not _FINGERPRINT.fullmatch(fingerprint)))):
++        raise GuardedDownloadError(400, 'invalid_scope')
++
++    execute = fingerprint is not None
++    if execute and not _download_lock.acquire(blocking=False):
++        raise GuardedDownloadError(409, 'busy')
++    try:
++        candidate, destination, result = _resolve(media_type, media_id, candidate_id)
++        if not execute:
++            return result
++        if not secrets.compare_digest(fingerprint, result['fingerprint']):
++            raise GuardedDownloadError(409, 'scope_changed')
++        with _cache_lock:
++            if _candidates.pop(candidate_id, None) is not candidate:
++                raise GuardedDownloadError(404, 'candidate_unavailable')
++        content = _download(candidate, media_type, candidate.profile_id)
++        if _resolve(media_type, media_id, candidate_id, candidate)[2] != result:
++            raise GuardedDownloadError(409, 'scope_changed')
++        _publish(destination, content)
++        return {**result, 'status': 'completed'}
++    except OSError:
++        raise GuardedDownloadError(409, 'file_unavailable') from None
++    finally:
++        if execute:
++            _download_lock.release()
+diff --git a/tests/bazarr/test_guarded_download.py b/tests/bazarr/test_guarded_download.py
+new file mode 100644
+index 0000000..f88b98d
+--- /dev/null
++++ b/tests/bazarr/test_guarded_download.py
+@@ -0,0 +1,143 @@
++import re
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++from subliminal_patch.subtitle import Subtitle
++from subzero.language import Language
++
++from subtitles import guarded_download as guarded
++from subtitles import pool
++
++
++SRT = b'1\n00:00:00,000 --> 00:00:01,000\nHello\n\n'
++
++
++class CandidateSubtitle(Subtitle):
++    provider_name = 'example_provider'
++    id = 'private-provider-handle'
++
++
++@pytest.fixture
++def scope(monkeypatch, tmp_path):
++    video = tmp_path / 'Movie.mkv'
++    video.write_bytes(b'video')
++    monkeypatch.setenv('BAZARR_GUARDED_DOWNLOAD', '1')
++    monkeypatch.setattr(guarded, '_candidates', {})
++    monkeypatch.setattr(guarded, 'settings', SimpleNamespace(general=SimpleNamespace(
++        single_language=False, subfolder='current', chmod_enabled=False)))
++    monkeypatch.setattr(guarded, '_media', lambda *_: (str(video), 3))
++    monkeypatch.setattr(guarded, 'get_subtitles', lambda **_: [])
++    monkeypatch.setattr(guarded, 'get_enabled_providers', lambda: ['example_provider'])
++    return video
++
++
++def remember(path, media_id=7):
++    subtitle = CandidateSubtitle(Language('eng'))
++    search = [{'subtitle': guarded.subtitle_cache.store(subtitle)}]
++    guarded.remember_candidates(search, 'movie', media_id, str(path), 3)
++    return search[0]['guarded_candidate_id']
++
++
++def test_approved_search_ids_are_unique_and_preview_has_no_private_data(scope, monkeypatch):
++    def fail(*_):
++        pytest.fail('preview must not download')
++    monkeypatch.setattr(guarded, '_download', fail)
++    first, second = remember(scope), remember(scope)
++    assert 0 < first < second <= 2147483647
++    result = guarded.guarded_download('movie', 7, second)
++    assert result == {'id': 7, 'candidateId': second, 'provider': 'example_provider', 'language': 'en',
++                      'forced': False, 'hearingImpaired': False, 'fingerprint': result['fingerprint']}
++    assert re.fullmatch('[0-9a-f]{64}', result['fingerprint'])
++    assert result == guarded.guarded_download('movie', 7, second)
++    with pytest.raises(guarded.GuardedDownloadError, match='candidate_unavailable'):
++        guarded.guarded_download('movie', 8, second)
++
++
++def test_download_checks_fingerprint_and_consumes_one_candidate(scope, monkeypatch):
++    calls = []
++    monkeypatch.setattr(guarded, '_download', lambda candidate, *_: calls.append(candidate.provider) or SRT)
++    candidate_id = remember(scope)
++    preview = guarded.guarded_download('movie', 7, candidate_id)
++    with pytest.raises(guarded.GuardedDownloadError, match='scope_changed'):
++        guarded.guarded_download('movie', 7, candidate_id, '0' * 64)
++    assert not calls
++    result = guarded.guarded_download('movie', 7, candidate_id, preview['fingerprint'])
++    assert result['status'] == 'completed'
++    assert scope.with_suffix('.en.srt').read_bytes() == SRT
++    with pytest.raises(guarded.GuardedDownloadError, match='candidate_unavailable'):
++        guarded.guarded_download('movie', 7, candidate_id, preview['fingerprint'])
++    assert calls == ['example_provider']
++
++
++def test_direct_provider_validates_srt_and_rejects_junk(scope, monkeypatch):
++    class Provider:
++        payload = SRT
++        def download_subtitle(self, subtitle):
++            assert subtitle.id == 'private-provider-handle'
++            subtitle.content = self.payload
++    provider = Provider()
++    monkeypatch.setattr(pool, '_update_pool', lambda *_: False)
++    monkeypatch.setattr(guarded, 'get_providers', lambda: ['example_provider'])
++    class ProviderPool(dict):
++        discarded_providers = set()
++        blacklist = SimpleNamespace(is_valid=lambda *_: True)
++        ban_list = SimpleNamespace(is_valid=lambda *_: True)
++
++    monkeypatch.setattr(guarded, '_get_pool', lambda *_: ProviderPool(example_provider=provider))
++    candidate_id = remember(scope)
++    preview = guarded.guarded_download('movie', 7, candidate_id)
++    assert guarded.guarded_download('movie', 7, candidate_id, preview['fingerprint'])['status'] == 'completed'
++    scope.with_suffix('.en.srt').unlink()
++    provider.payload = b'<html>not a subtitle</html>'
++    candidate_id = remember(scope)
++    preview = guarded.guarded_download('movie', 7, candidate_id)
++    with pytest.raises(guarded.GuardedDownloadError, match='invalid_subtitle'):
++        guarded.guarded_download('movie', 7, candidate_id, preview['fingerprint'])
++    assert not scope.with_suffix('.en.srt').exists()
++
++
++def test_existing_different_format_is_rejected_before_provider(scope, monkeypatch):
++    def fail(*_):
++        pytest.fail('existing subtitle must block before downloading')
++    monkeypatch.setattr(guarded, '_download', fail)
++    candidate_id = remember(scope)
++    scope.with_suffix('.eng.ass').write_bytes(b'existing')
++    with pytest.raises(guarded.GuardedDownloadError, match='track_exists'):
++        guarded.guarded_download('movie', 7, candidate_id)
++
++
++def test_destination_created_at_publication_is_preserved(scope, monkeypatch):
++    calls = []
++    monkeypatch.setattr(guarded, '_download', lambda *_: calls.append(True) or SRT)
++    original_link = guarded.os.link
++
++    def concurrent_link(source, destination, **kwargs):
++        Path(destination).write_bytes(b'existing from another process')
++        return original_link(source, destination, **kwargs)
++
++    monkeypatch.setattr(guarded.os, 'link', concurrent_link)
++    candidate_id = remember(scope)
++    preview = guarded.guarded_download('movie', 7, candidate_id)
++    with pytest.raises(guarded.GuardedDownloadError, match='track_exists'):
++        guarded.guarded_download('movie', 7, candidate_id, preview['fingerprint'])
++    assert scope.with_suffix('.en.srt').read_bytes() == b'existing from another process'
++    assert not list(scope.parent.glob('.guarded-subtitle-*'))
++    assert len(calls) == 1
++
++
++def test_retargeted_library_video_symlink_invalidates_preview(scope, monkeypatch):
++    def fail(*_):
++        pytest.fail('stale preview must block before downloading')
++    monkeypatch.setattr(guarded, '_download', fail)
++    original = scope.with_name('stream-one.mkv')
++    alternative = scope.with_name('stream-two.mkv')
++    scope.rename(original)
++    alternative.write_bytes(b'video')
++    scope.symlink_to(original)
++    candidate_id = remember(scope)
++    preview = guarded.guarded_download('movie', 7, candidate_id)
++    scope.unlink()
++    scope.symlink_to(alternative)
++    with pytest.raises(guarded.GuardedDownloadError, match='scope_changed'):
++        guarded.guarded_download('movie', 7, candidate_id, preview['fingerprint'])

@@ -391,6 +391,7 @@ fn check_decision(item: &Value, spec: Spec, scope: &[i64]) -> Result<i64> {
 
 fn outcome(state: State, job: i64, note: &'static str) -> Outcome {
     Outcome {
+        delivery: None,
         state,
         job: Some(job),
         job_started_at: None,

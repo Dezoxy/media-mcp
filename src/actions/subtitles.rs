@@ -122,7 +122,16 @@ fn search_outcome(response: &Value) -> Result<Outcome> {
     } else {
         "subtitle_search_candidates_found"
     };
-    Ok(Outcome::new(State::Verified, note))
+    let mut outcome = Outcome::new(State::Verified, note);
+    let options: Vec<_> = candidates
+        .iter()
+        .filter_map(super::restricted::candidate)
+        .take(50)
+        .collect();
+    if !options.is_empty() {
+        outcome.delivery = Some(json!({"candidates":options}));
+    }
+    Ok(outcome)
 }
 
 pub(super) async fn dispatch(spec: Spec, engine: &Engine, _fresh: Prepared) -> Result<Outcome> {
@@ -182,6 +191,18 @@ mod tests {
         ] {
             assert!(provider_evidence(&response).is_err());
         }
+    }
+
+    #[test]
+    fn guarded_candidates_exclude_provider_handles() {
+        let response = json!({"data":[{"provider":"synthetic","subtitle":"private","language":"en","guarded_candidate_id":123}]});
+        let outcome = search_outcome(&response).unwrap();
+        assert_eq!(
+            outcome.delivery,
+            Some(
+                json!({"candidates":[{"candidate_id":123,"provider":"synthetic","language":"en"}]})
+            )
+        );
     }
 
     #[test]

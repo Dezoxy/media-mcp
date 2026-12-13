@@ -37,7 +37,7 @@ fn identifier(text: &str, min: usize) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn machine_id(response: &Value) -> Result<&str> {
+pub(super) fn machine_id(response: &Value) -> Result<&str> {
     response["MediaContainer"]["machineIdentifier"]
         .as_str()
         .filter(|id| identifier(id, 12))

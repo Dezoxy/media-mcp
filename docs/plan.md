@@ -62,7 +62,8 @@ subtitles and monitoring over stdio and HTTP. Movie and episode traces
 combine evidence from configured services.
 
 A separate owner process supports 22 locally approvable operations and
-13 advisory tools. Directory scans remain advisory. Each approval covers
+13 previews with separate opt-in execution for supported L3 operations. Each
+approval covers
 one plan and expires five minutes after planning. See the [actions
 guide](actions.md) and [readiness checklist](action-readiness.md) for
 limits and verification. Publication requires a separately approved release

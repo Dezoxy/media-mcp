@@ -46,7 +46,28 @@ class MediaActionCatalogue(ActionServer):
             if service == "seerr":
                 entry["requester_id"] = 2
             settings[service] = entry
+        self.settings = settings
         self.start(self.config(sorted(self.operations), **settings))
+
+    def test_explicit_chat_policy_promotes_all_thirteen_without_changing_the_tool_count(self):
+        self.stop()
+        for service in ("wizarr", "recovery"):
+            self.settings[service] = {
+                "url": self.provider.url,
+                "api_key_file": self.secret_file(f"{service}.key", f"synthetic-{service}-catalogue"),
+            }
+        self.settings["wizarr"]["invitation_origin"] = "https://join.example.test"
+        self.start('approval = "chatgpt"\nexecute_l3 = ' + json.dumps(sorted(ADVISORY)) + "\n"
+                   + self.config(sorted(self.operations), **self.settings))
+        tools = self.request("tools/list", {})["tools"]
+        self.assertCountEqual([tool["name"] for tool in tools],
+                              (self.operations | LIFECYCLE | {"action_confirm_execute"}) - {"action_execute"})
+        self.assertEqual(len(tools), 41)
+        entries = self.call("action_catalogue")["structuredContent"]["operations"]
+        self.assertEqual(len(entries), 35)
+        self.assertTrue(all(op["executable"] and not op["requires_local_approval"] for op in entries))
+        self.assertEqual({e["name"] for e in entries if e["risk"] == "L3"}, ADVISORY)
+        self.assertEqual(self.provider.requests, [])
 
     def test_complete_allowlist_is_exact_and_all_changes_need_local_approval(self):
         definitions = self.request("tools/list", {})["tools"]
