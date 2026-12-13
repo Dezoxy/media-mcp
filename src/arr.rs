@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::{
     probe::Registry,
-    safe::{choice, label, number},
+    safe::{choice, label, number, utc_date},
 };
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -358,34 +358,6 @@ fn quality(value: &Value) -> Option<Value> {
     let id = number(&quality["id"]);
     let name = label(&quality["name"]);
     (id.is_some() || name.is_some()).then(|| json!({"id": id, "name": name}))
-}
-
-fn utc_date(value: &Value) -> Option<&str> {
-    let raw = value.as_str()?;
-    let utc = raw
-        .strip_suffix('Z')
-        .or_else(|| raw.strip_suffix("+00:00"))?;
-    let (date, time) = utc.split_once('T')?;
-    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
-    if fraction.is_empty() || fraction.len() > 9 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let date_valid = date_parts(date, '-', &[(4, 1, 9999), (2, 1, 12), (2, 1, 31)]);
-    let time_valid = date_parts(time, ':', &[(2, 0, 23), (2, 0, 59), (2, 0, 59)]);
-    (date_valid && time_valid).then_some(raw)
-}
-
-fn date_parts(value: &str, delimiter: char, ranges: &[(usize, u16, u16); 3]) -> bool {
-    let mut parts = value.split(delimiter);
-    ranges.iter().all(|&(length, min, max)| {
-        parts.next().is_some_and(|part| {
-            part.len() == length
-                && part.bytes().all(|b| b.is_ascii_digit())
-                && part
-                    .parse::<u16>()
-                    .is_ok_and(|number| (min..=max).contains(&number))
-        })
-    }) && parts.next().is_none()
 }
 
 #[cfg(test)]

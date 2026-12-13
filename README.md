@@ -159,6 +159,20 @@ Use the TVDB series or TMDB movie ID from `plex_search` when available.
 A missing file can be expected for an unaired or unmonitored item.
 A recorded file does not establish that its contents are playable.
 
+### Indexers and downloads
+
+| Tool | Purpose |
+|---|---|
+| `prowlarr_status` | Count issues by severity and show up to ten blocked indexer IDs and expiry times without sending test queries. |
+| `prowlarr_history` | Read ten recent events per one-based `page`, including success, duration and numeric indexer IDs. No search terms or releases. |
+| `ncore_list_status` | Show cached movie count, last successful refresh and age in seconds. A stale feed can still report its last known count. |
+| `cloud_bridge_status` | Check public bridge health alongside separate first-page queue signals from configured Sonarr and Radarr. |
+
+Prowlarr status rows cover reported problems. An empty list cannot prove
+that all indexers work. The Cloud Bridge tool never logs in or dispatches
+download commands. Queue counts may reflect other clients. Use the paged
+queue tools to investigate individual imports.
+
 ### Request limits
 
 Integration probes use fixed GET endpoints and bounded responses of up to

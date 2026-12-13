@@ -73,6 +73,7 @@ impl Media {
     }
 }
 
+mod downloads;
 mod library;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]

@@ -45,6 +45,21 @@ pub fn choice<'a>(value: &'a Value, allowed: &[&str]) -> Option<&'a str> {
     value.as_str().filter(|s| allowed.contains(s))
 }
 
+/// Keep only a plain UTC timestamp. Do not echo zone annotations or free text.
+pub fn utc_date(value: &Value) -> Option<&str> {
+    let raw = value.as_str()?;
+    if raw.len() > 35
+        || !raw.contains('T')
+        || !(raw.ends_with('Z') || raw.ends_with("+00:00"))
+        || !raw
+            .bytes()
+            .all(|c| c.is_ascii_digit() || b"-:T.Z+".contains(&c))
+    {
+        return None;
+    }
+    raw.parse::<jiff::Timestamp>().ok().map(|_| raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
