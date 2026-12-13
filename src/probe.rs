@@ -75,6 +75,7 @@ struct Check<'a> {
     client: &'a Client,
     endpoint: &'a Endpoint,
     reachable: bool,
+    degraded: bool,
     authenticated: Option<bool>,
     details: Value,
 }
@@ -84,6 +85,7 @@ impl<'a> Check<'a> {
             client,
             endpoint,
             reachable: false,
+            degraded: false,
             authenticated: None,
             details: json!({}),
         }
@@ -126,6 +128,8 @@ impl<'a> Check<'a> {
         self.reachable = true;
         match response.status().as_u16() {
             200 => (),
+            // A stale nCore List feed returns its normal summary with 503.
+            503 if e.name == "ncore-list" && path == "/health" => self.degraded = true,
             401 => {
                 if e.token.is_some() && self.authenticated.is_none() {
                     self.authenticated = Some(false)
@@ -175,6 +179,9 @@ impl<'a> Check<'a> {
     async fn inspect(&mut self, diagnostics: bool) -> Result<Option<String>> {
         let name = self.endpoint.name.as_str();
         let data = self.get(path(name)).await?;
+        if self.degraded {
+            return Err("degraded");
+        }
         let field = match name {
             "sonarr" | "radarr" | "prowlarr"
                 if data["appName"]
@@ -331,6 +338,19 @@ impl Registry {
 
     pub fn enabled(&self, name: &str) -> bool {
         self.endpoints.iter().any(|e| e.name == name)
+    }
+
+    pub async fn read_health(&self, name: &'static str) -> Result<(bool, Value)> {
+        let endpoint = self
+            .endpoints
+            .iter()
+            .find(|e| e.name == name)
+            .ok_or("disabled")?;
+        let mut check = Check::new(&self.client, endpoint);
+        let value = timeout(Duration::from_secs(5), check.get("/health"))
+            .await
+            .map_err(|_| "timeout")??;
+        Ok((!check.degraded, value))
     }
 
     pub async fn read(

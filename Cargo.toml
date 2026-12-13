@@ -8,6 +8,7 @@ description = "Read-only Flodni diagnostics for Model Context Protocol clients"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 rmcp = { version = "3.13", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }

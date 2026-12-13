@@ -812,6 +812,7 @@ name = "media-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jiff",
  "reqwest",
  "rmcp",
  "serde",
