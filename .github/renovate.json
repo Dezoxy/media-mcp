@@ -82,6 +82,12 @@
   ],
   "packageRules": [
     {
+      "description": "Review pinned build and runtime images together.",
+      "matchManagers": ["dockerfile"],
+      "groupName": "container base images",
+      "automerge": false
+    },
+    {
       "description": "A release is proposed once it is a week old: a bad one has usually been withdrawn by then. Only for sources that say when a release was made.",
       "matchDatasources": [
         "npm",

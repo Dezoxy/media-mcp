@@ -4,3 +4,4 @@
   boundaries.
 - [Project plan](plan.md) tracks work in order.
 - [Development workflow](working-fast.md) describes the shared tooling.
+- [Release instructions](releases.md) cover calendar tags and GHCR verification.

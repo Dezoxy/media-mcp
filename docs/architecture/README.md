@@ -13,3 +13,4 @@ for scope.
 
 - [0001. Rust and read-only Flodni](decisions/0001-rust-and-read-only-flodni.md)
 - [0002. Delegate sign-in to the portal](decisions/0002-portal-authentication.md)
+- [0003. Calendar releases](decisions/0003-calendar-releases.md)
