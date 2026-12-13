@@ -13,29 +13,34 @@ import unittest
 
 from test_stdio import PRIVATE, ROUTES, TOKEN, TOOLS
 
-PORTAL_TOKEN = "test-portal-token"
+PORTAL_TOKEN = "synthetic-portal-credential-for-tests_01"
 PROTOCOL = "2025-11-25"
 
 
 @unittest.skipUnless(os.environ.get("MEDIA_MCP_BIN"), "set MEDIA_MCP_BIN to enable")
 class MediaMcpHttpStartup(unittest.TestCase):
-    def assert_rejected(self, args, bind, error):
+    def assert_rejected(self, args, bind, error, *, portal_token=None, flodni_token=TOKEN):
         binary = Path(os.environ["MEDIA_MCP_BIN"]).resolve()
+        environment = {
+            "FLODNI_URL": "http://127.0.0.1:9080",
+            "FLODNI_TOKEN": flodni_token,
+            "MEDIA_MCP_BIND": bind,
+        }
+        if portal_token is not None:
+            environment["MEDIA_MCP_HTTP_TOKEN"] = portal_token
         result = subprocess.run(
             [binary, *args],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=10,
-            env={
-                "FLODNI_URL": "http://127.0.0.1:9080",
-                "FLODNI_TOKEN": TOKEN,
-                "MEDIA_MCP_BIND": bind,
-            },
+            env=environment,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(error, result.stderr)
-        self.assertNotIn(TOKEN, result.stderr)
+        self.assertNotIn(flodni_token, result.stderr)
+        if portal_token:
+            self.assertNotIn(portal_token, result.stderr)
         self.assertEqual(result.stdout, "")
 
     def test_fails_closed_without_authentication(self):
@@ -50,10 +55,22 @@ class MediaMcpHttpStartup(unittest.TestCase):
         self.assert_rejected(["--unknown"], "127.0.0.1:8080", "usage:")
 
 
-@unittest.skipUnless(
-    os.environ.get("MEDIA_MCP_TEST_VERIFIER_BIN"),
-    "set MEDIA_MCP_TEST_VERIFIER_BIN to a test build with a synthetic verifier",
-)
+    def test_rejects_invalid_http_credentials(self):
+        for token in ("short-secret", "a" * 257, "x" * 32 + "+"):
+            with self.subTest(length=len(token)):
+                self.assert_rejected(
+                    ["--http"], "127.0.0.1:8080", "invalid HTTP credential",
+                    portal_token=token,
+                )
+
+    def test_rejects_reuse_of_flodni_credential(self):
+        self.assert_rejected(
+            ["--http"], "127.0.0.1:8080", "invalid HTTP credential",
+            portal_token=PORTAL_TOKEN, flodni_token=PORTAL_TOKEN,
+        )
+
+
+@unittest.skipUnless(os.environ.get("MEDIA_MCP_BIN"), "set MEDIA_MCP_BIN to enable")
 class MediaMcpHttp(unittest.TestCase):
     def setUp(self):
         requests = self.requests = []
@@ -86,7 +103,7 @@ class MediaMcpHttp(unittest.TestCase):
             self.port = reservation.getsockname()[1]
         self.host = f"127.0.0.1:{self.port}"
         self.auth = {"Authorization": f"Bearer {PORTAL_TOKEN}"}
-        binary = Path(os.environ["MEDIA_MCP_TEST_VERIFIER_BIN"]).resolve()
+        binary = Path(os.environ["MEDIA_MCP_BIN"]).resolve()
         process = subprocess.Popen(
             [binary, "--http"],
             stdin=subprocess.DEVNULL,
@@ -182,7 +199,7 @@ class MediaMcpHttp(unittest.TestCase):
         self.assertEqual(self.requests, [("/api/sessions?limit=25", f"Bearer {TOKEN}")])
 
     def test_rejects_missing_or_wrong_token(self):
-        for headers in ({}, {"Authorization": "Bearer invalid"}):
+        for headers in ({}, {"Authorization": "Bearer invalid"}, {"Authorization": f"Bearer {TOKEN}"}):
             with self.subTest(headers=headers):
                 status, _, reply = self.send(
                     self.initialize_message(), headers=headers, authenticated=False
@@ -207,4 +224,12 @@ class MediaMcpHttp(unittest.TestCase):
             with self.subTest(path=path):
                 status, _, _ = self.send(self.initialize_message(), path=path)
                 self.assertEqual(status, 404)
+        self.assertFalse(self.requests)
+
+    def test_rejects_query_strings(self):
+        for path in ("/mcp?source=test", f"/mcp?token={PORTAL_TOKEN}"):
+            with self.subTest(path=path.split("=")[0]):
+                status, body, _ = self.send(self.initialize_message(), path=path)
+                self.assertEqual(status, 400)
+                self.assertNotIn(PORTAL_TOKEN.encode(), body)
         self.assertFalse(self.requests)

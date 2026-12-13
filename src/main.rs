@@ -94,7 +94,7 @@ async fn serve() -> Result<(), &'static str> {
         tool_router: Media::tool_router(),
     };
     if http {
-        return http::serve(server).await;
+        return http::serve(server, &token).await;
     }
     server
         .serve(stdio())

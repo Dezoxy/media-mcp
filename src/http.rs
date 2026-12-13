@@ -9,7 +9,9 @@ use axum::{
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
+use std::sync::Arc;
 use std::{env, net::SocketAddr, time::Duration};
+use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 
 fn bind_address() -> Result<SocketAddr, &'static str> {
@@ -24,11 +26,27 @@ fn bind_address() -> Result<SocketAddr, &'static str> {
     Ok(addr)
 }
 
-// Do not open the listener without a configured verifier.
-type Verify = fn(&str) -> bool;
+#[derive(Clone)]
+struct PortalToken(Arc<str>);
 
-fn verifier() -> Result<Verify, &'static str> {
-    Err("HTTP authentication is not configured")
+impl PortalToken {
+    fn load(upstream: &str) -> Result<Self, &'static str> {
+        let value = env::var("MEDIA_MCP_HTTP_TOKEN")
+            .map_err(|_| "HTTP authentication is not configured")?;
+        if !(32..=256).contains(&value.len())
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || value == upstream
+        {
+            return Err("invalid HTTP credential");
+        }
+        Ok(Self(value.into()))
+    }
+
+    fn accepts(&self, presented: &str) -> bool {
+        self.0.as_bytes().ct_eq(presented.as_bytes()).into()
+    }
 }
 
 fn credential(headers: &axum::http::HeaderMap) -> Option<&str> {
@@ -41,14 +59,14 @@ fn credential(headers: &axum::http::HeaderMap) -> Option<&str> {
     .then_some(token)
 }
 
-async fn boundary(State(verify): State<Verify>, mut request: Request, next: Next) -> Response {
+async fn boundary(State(portal): State<PortalToken>, mut request: Request, next: Next) -> Response {
     if request.headers().contains_key(header::ORIGIN) {
         return StatusCode::FORBIDDEN.into_response();
     }
     if request.uri().query().is_some() {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    if !credential(request.headers()).is_some_and(verify) {
+    if !credential(request.headers()).is_some_and(|presented| portal.accepts(presented)) {
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -68,9 +86,9 @@ async fn boundary(State(verify): State<Verify>, mut request: Request, next: Next
     }
 }
 
-pub async fn serve(media: Media) -> Result<(), &'static str> {
+pub async fn serve(media: Media, upstream_token: &str) -> Result<(), &'static str> {
     let addr = bind_address()?;
-    let verify = verifier()?;
+    let portal = PortalToken::load(upstream_token)?;
     let config = StreamableHttpServerConfig::default()
         .with_allowed_hosts([addr.to_string(), format!("localhost:{}", addr.port())])
         .with_legacy_session_mode(false)
@@ -80,7 +98,7 @@ pub async fn serve(media: Media) -> Result<(), &'static str> {
         StreamableHttpService::new(move || Ok(media.clone()), Default::default(), config);
     let app = Router::new()
         .route_service("/mcp", service)
-        .route_layer(middleware::from_fn_with_state(verify, boundary));
+        .route_layer(middleware::from_fn_with_state(portal, boundary));
     let listener = TcpListener::bind(addr)
         .await
         .map_err(|_| "could not bind MCP listener")?;
