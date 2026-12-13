@@ -75,6 +75,7 @@ impl Media {
 
 mod downloads;
 mod library;
+mod subtitles;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

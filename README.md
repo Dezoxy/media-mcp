@@ -173,6 +173,29 @@ that all indexers work. The Cloud Bridge tool never logs in or dispatches
 download commands. Queue counts may reflect other clients. Use the paged
 queue tools to investigate individual imports.
 
+### Subtitles
+
+| Tool | Purpose |
+|---|---|
+| `bazarr_missing_movies` | Read a page of movies missing subtitles with Radarr IDs and language flags. |
+| `bazarr_missing_episodes` | Read a page of episodes missing subtitles with Sonarr IDs and episode numbers. |
+| `bazarr_movie` | Read available and missing variants by local `radarr_id`. |
+| `bazarr_episode` | Read available and missing variants by local `sonarr_episode_id`. |
+| `bazarr_health` | Count issues without returning free-form messages. |
+
+Each wanted tool accepts an optional one-based `page` and an optional
+two-letter lowercase `language`, for example `{"page":1,"language":"hu"}`.
+The language filter applies to that ten-item page. The `total` and
+`has_more` fields refer to the unfiltered list. A page with zero matches
+does not rule out matches elsewhere. Each item lists at most 20 missing
+subtitle variants with forced and hearing-impaired flags.
+
+An exact lookup requires a single matching ID. `available` reflects the
+variants Bazarr reports. Its settings can hide embedded subtitles.
+The tools never download or test subtitle files. Lingarr exposes
+its version via `media_versions`. A successful version check says nothing
+about the translation queue.
+
 ### Request limits
 
 Integration probes use fixed GET endpoints and bounded responses of up to

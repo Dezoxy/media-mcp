@@ -7,6 +7,7 @@ mod http;
 mod playback;
 mod probe;
 mod safe;
+mod subtitles;
 mod tools;
 
 use flodni::Flodni;
@@ -192,7 +193,8 @@ async fn serve() -> Result<(), &'static str> {
     let mut tool_router = Media::tool_router()
         + Media::playback_tools()
         + Media::library_tools()
-        + Media::download_tools();
+        + Media::download_tools()
+        + Media::subtitle_tools();
     // Only shared media tools and explicitly enabled providers are callable.
     for tool in tool_router.list_all() {
         let enabled = tool.name.starts_with("media_")
