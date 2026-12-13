@@ -14,11 +14,11 @@ use std::{env, net::SocketAddr, time::Duration};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 
-fn bind_address() -> Result<SocketAddr, &'static str> {
-    let addr: SocketAddr = match env::var("MEDIA_MCP_BIND") {
-        Ok(value) => value.parse().map_err(|_| "invalid MEDIA_MCP_BIND")?,
-        Err(env::VarError::NotPresent) => "127.0.0.1:8080".parse().unwrap(),
-        Err(_) => return Err("invalid MEDIA_MCP_BIND"),
+fn bind_address(key: &str, default: &str) -> Result<SocketAddr, &'static str> {
+    let addr: SocketAddr = match env::var(key) {
+        Ok(value) => value.parse().map_err(|_| "invalid loopback bind address")?,
+        Err(env::VarError::NotPresent) => default.parse().map_err(|_| "invalid default address")?,
+        Err(_) => return Err("invalid loopback bind address"),
     };
     if !addr.ip().is_loopback() || addr.port() == 0 {
         return Err("expected loopback address and nonzero port");
@@ -30,16 +30,13 @@ fn bind_address() -> Result<SocketAddr, &'static str> {
 struct PortalToken(Arc<str>);
 
 impl PortalToken {
-    fn load(upstream: &[crate::config::Endpoint]) -> Result<Self, &'static str> {
-        let value = env::var("MEDIA_MCP_HTTP_TOKEN")
-            .map_err(|_| "HTTP authentication is not configured")?;
+    fn load<'a>(key: &str, upstream: impl Iterator<Item = &'a str>) -> Result<Self, &'static str> {
+        let value = env::var(key).map_err(|_| "HTTP authentication is not configured")?;
         if !(32..=256).contains(&value.len())
             || !value
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            || upstream
-                .iter()
-                .any(|e| e.token.as_deref() == Some(value.as_str()))
+            || upstream.into_iter().any(|token| token == value)
         {
             return Err("invalid HTTP credential");
         }
@@ -89,15 +86,36 @@ async fn boundary(State(portal): State<PortalToken>, mut request: Request, next:
 }
 
 pub async fn serve(media: Media) -> Result<(), &'static str> {
-    let addr = bind_address()?;
-    let portal = PortalToken::load(&media.registry.endpoints)?;
+    let addr = bind_address("MEDIA_MCP_BIND", "127.0.0.1:8080")?;
+    let portal = PortalToken::load(
+        "MEDIA_MCP_HTTP_TOKEN",
+        media
+            .registry
+            .endpoints
+            .iter()
+            .filter_map(|e| e.token.as_deref()),
+    )?;
+    listen(media, addr, portal).await
+}
+
+pub(crate) async fn serve_actions(server: crate::actions::Actions) -> Result<(), &'static str> {
+    let addr = bind_address("MEDIA_MCP_ACTIONS_BIND", "127.0.0.1:8081")?;
+    let portal = PortalToken::load("MEDIA_MCP_ACTIONS_HTTP_TOKEN", std::iter::empty())?;
+    listen(server, addr, portal).await
+}
+
+async fn listen<S: rmcp::ServerHandler + Clone + 'static>(
+    server: S,
+    addr: SocketAddr,
+    portal: PortalToken,
+) -> Result<(), &'static str> {
     let config = StreamableHttpServerConfig::default()
         .with_allowed_hosts([addr.to_string(), format!("localhost:{}", addr.port())])
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_max_request_body_bytes(64 * 1024);
-    let service: StreamableHttpService<Media, LocalSessionManager> =
-        StreamableHttpService::new(move || Ok(media.clone()), Default::default(), config);
+    let service: StreamableHttpService<S, LocalSessionManager> =
+        StreamableHttpService::new(move || Ok(server.clone()), Default::default(), config);
     let app = Router::new()
         .route_service("/mcp", service)
         .route_layer(middleware::from_fn_with_state(portal, boundary));

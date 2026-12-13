@@ -125,7 +125,11 @@ fn load_with(
     Ok(endpoints)
 }
 
-fn read_regular(path: &Path, limit: usize, invalid: &'static str) -> Result<String, &'static str> {
+pub(crate) fn read_regular(
+    path: &Path,
+    limit: usize,
+    invalid: &'static str,
+) -> Result<String, &'static str> {
     let metadata = fs::metadata(path).map_err(|_| invalid)?;
     if !metadata.is_file() || metadata.len() > limit as u64 {
         return Err(invalid);

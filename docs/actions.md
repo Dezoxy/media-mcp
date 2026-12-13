@@ -14,6 +14,48 @@ portal token identifies a connection. It cannot prove who approved a change.
 The local approval command is the only approval channel. Protect access
 to that command and the journal at the operating system boundary.
 
+## Running the isolated listener
+
+Start a separate process with a clean environment. Use the same binary as
+diagnostics and supply a different, randomly generated secret through the
+local secret manager. Never reuse the diagnostic bearer or a provider key.
+The two processes cannot detect credential reuse across isolated hosts.
+Use a dedicated owner-only portal route. Loopback and a shared bearer
+alone cannot verify which person is calling.
+
+| Variable | Actions process |
+|---|---|
+| `MEDIA_MCP_ACTIONS_CONFIG` | Required TOML file, at most 64 KiB |
+| `MEDIA_MCP_ACTIONS_HTTP_TOKEN` | Dedicated 32–256 character URL-safe bearer without padding |
+| `MEDIA_MCP_ACTIONS_BIND` | Optional numeric loopback socket, default `127.0.0.1:8081` |
+
+Run `media-mcp --actions` and connect over Streamable HTTP at `/mcp`.
+Diagnostic settings and action settings cannot share one environment.
+The listener uses the same Host, Origin, body-size and bearer checks as
+the diagnostic listener. Keep it private. There is no actions stdio mode.
+
+The default allowlist is empty. The only always-present tool is
+`action_catalogue`. Unknown names, duplicate names and unknown TOML
+fields prevent startup. Restart the process after editing the config.
+
+```toml
+allow = ["flodni_repair_library_item", "plex_stop_session"]
+```
+
+### Advisory tools
+
+All of these accept only `target_id` from 1 to 2147483647. It is a
+reference for discussion. These static previews make no provider request,
+never verify the target and never return a plan ID.
+
+- `media_replace_release`, `media_delete_item`
+- `bazarr_download_subtitles`, `lingarr_start_translation`,
+  `lingarr_retry_translation`
+- `flodni_retry_warmup`, `flodni_evict_cache_item`,
+  `flodni_repair_library_item`
+- `plex_fix_match`, `plex_stop_session`
+- `wizarr_create_invitation`, `wizarr_revoke_invitation`
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates

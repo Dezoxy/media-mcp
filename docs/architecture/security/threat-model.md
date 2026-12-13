@@ -14,7 +14,7 @@ No production environment is assumed.
 
 | ID | Boundary | Threat | Mitigation | Status | Evidence to require |
 |---|---|---|---|---|---|
-| T-01 | TB-1 | Spoofed client or reused portal token | Separate loopback service, dedicated key, owner-only routing, exact bearer check | designed | Reject missing, duplicate and wrong credentials before provider reads |
+| T-01 | TB-1 | Spoofed client or reused portal token | Separate loopback service, dedicated key, owner-only routing, exact bearer check | listener tested | HTTP process tests cover distinct credentials and isolation. Owner portal routing still needs verification |
 | T-02 | TB-1, TB-2 | A model or injected title grants itself authority | No approval tool, typed inputs and independent local confirmation of an exact plan | designed | Reject forged confirmations, modified targets and approvals after expiry |
 | T-03 | TB-2 | Tampering or replay after timeout, concurrent calls or a crash | Private journal, single atomic claim, bind policy and preconditions, leave uncertain outcomes unresolved | designed | Race two callers and reopen a journal after interrupted dispatch |
 | T-04 | TB-2 | Repudiation or excessive retention | Record sanitized state transitions and expire journal history after 30 days | designed | Check terminal events and retention without storing raw requests |
