@@ -1,0 +1,42 @@
+## Media actions threat model
+
+### Feature and data flow
+
+TB-1 crosses from an untrusted client through the owner-only portal and
+connector into the actions listener. TB-2 crosses from the local operator
+to the approval command and private SQLite journal. TB-3 crosses from
+the actions service to configured providers. Protect the owner's decision,
+provider credentials, stored state, private metadata, media availability,
+external service quotas and spending. These are design requirements.
+No production environment is assumed.
+
+### Threats and mitigations
+
+| ID | Boundary | Threat | Mitigation | Status | Evidence to require |
+|---|---|---|---|---|---|
+| T-01 | TB-1 | Spoofed client or reused portal token | Separate loopback service, dedicated key, owner-only routing, exact bearer check | designed | Reject missing, duplicate and wrong credentials before provider reads |
+| T-02 | TB-1, TB-2 | A model or injected title grants itself authority | No approval tool, typed inputs and independent local confirmation of an exact plan | designed | Reject forged confirmations, modified targets and approvals after expiry |
+| T-03 | TB-2 | Tampering or replay after timeout, concurrent calls or a crash | Private journal, single atomic claim, bind policy and preconditions, leave uncertain outcomes unresolved | designed | Race two callers and reopen a journal after interrupted dispatch |
+| T-04 | TB-2 | Repudiation or excessive retention | Record sanitized state transitions and expire journal history after 30 days | designed | Check terminal events and retention without storing raw requests |
+| T-05 | TB-3 | Secret disclosure, wrong origin or hostile response | Fixed routes, service-specific credentials, no redirects or ambient proxies, bounded bodies and selected output | designed | Check headers, redaction and malformed provider replies |
+| T-06 | TB-1, TB-3 | Resource exhaustion or unbounded spending | Limit concurrency, time, call volume and scope. No paid translation execution | designed | Exercise quotas, oversize replies and unavailable operations |
+| T-07 | TB-3 | Wrong target or collateral effects | Revalidate identity and readiness. No path input, file replacement, destructive fallbacks or broad retries | designed | Change identity, queue or readiness between preview and execution |
+| T-08 | TB-3 | False claim of success after provider acceptance | Separate submission, verification and uncertainty | designed | Simulate stale job IDs, ambiguous responses and provider errors |
+
+### Invariants and review
+
+All six STRIDE categories apply. Keep diagnostic server permissions
+unchanged. Never derive authority from upstream text or MCP instructions.
+Use synthetic fixtures and review both the Rust implementation and the
+security boundary before rollout. The register tracks design and evidence
+separately. No test can establish the identity of a remote user from a
+shared bearer or guarantee that another operator cannot race an upstream
+write.
+
+### Residual risks
+
+The local account and its journal are trusted. A compromised host can
+forge approvals. API keys may have broader powers than their assigned
+routes. An upstream can complete work after a timeout or accept a request
+without doing useful work. Reconcile with the provider before retrying.
+A fresh readiness signal narrows a race window without closing it.

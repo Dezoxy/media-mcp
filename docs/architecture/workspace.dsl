@@ -1,4 +1,4 @@
-workspace "Media MCP" "Read-only diagnostics for self-hosted media." {
+workspace "Media MCP" "Read-only diagnostics and a target design for owner-only media actions." {
     !identifiers hierarchical
 
     configuration {
@@ -15,9 +15,16 @@ workspace "Media MCP" "Read-only diagnostics for self-hosted media." {
 
     model {
         owner = person "Media operator" "Investigates the state of a self-hosted media library."
-        client = softwareSystem "MCP client" "Requests media diagnostics for the operator." "External"
+        client = softwareSystem "MCP client" "Sends tool requests on behalf of the operator." "External"
         portal = softwareSystem "MCP portal" "Optional OAuth gateway controlling operator access." "External"
-        media = softwareSystem "Media MCP" "Rust service exposing read-only media diagnostics."
+        actionOwner = person "Media owner" "Requests action plans and grants exact plans locally." "Target"
+        actionPortal = softwareSystem "Owner-only action portal" "Restricts remote action tools to the media owner." "External,Target"
+        connector = softwareSystem "Local action connector" "Forwards requests to the loopback actions listener." "External,Target"
+        media = softwareSystem "Media MCP" "Provides media tools through a Rust MCP server." {
+            actions = container "Actions instance" "Plans, rechecks and executes approved provider actions." "Media MCP Rust binary, loopback HTTP" "Target"
+            approval = container "Owner approval CLI" "Grants approval for the exact plan selected by the owner." "Media MCP Rust binary, local CLI" "Target"
+            journal = container "Private action journal" "Stores plans, approvals, execution claims and outcomes." "SQLite" "Target,Database"
+        }
         providers = softwareSystem "Optional upstream services" "Expose media and monitoring status through service APIs." "External"
         flodni = softwareSystem "Flodni" "Serves media and exposes library, health and session metadata." "External"
 
@@ -27,10 +34,25 @@ workspace "Media MCP" "Read-only diagnostics for self-hosted media." {
         portal -> media "Requests diagnostics through a local connector" "Streamable HTTP with a dedicated bearer token"
         media -> providers "Reads library, playback, automation and monitoring metadata" "Allowlisted HTTP GET with service credentials where required"
         media -> flodni "Reads health, session, library and torrent metadata" "HTTP with a scoped read token"
+
+        actionOwner -> client "Requests plans and execution for approved plans" "Client interface" "Target"
+        client -> actionPortal "Calls owner-only action tools" "OAuth over HTTPS" "Target"
+        actionPortal -> connector "Forwards owner requests" "Authenticated portal route" "Target"
+        connector -> media.actions "Requests plans and execution" "MCP over Streamable HTTP with a separate bearer" "Target"
+        actionOwner -> media.approval "Approves an exact plan locally" "CLI" "Target"
+        media.approval -> media.journal "Reads plans and grants approvals" "Local SQLite" "Target"
+        media.actions -> media.journal "Records plans and claims approved executions" "Local SQLite" "Target"
+        media.actions -> flodni "Rechecks and dispatches" "Allowlisted HTTP" "Target,Flodni action API"
+        media.actions -> providers "Rechecks and dispatches" "Allowlisted HTTP" "Target"
     }
 
     views {
         !include model/views.dsl
         !include model/styles.dsl
+        styles {
+            relationship "Flodni action API" {
+                routing Orthogonal
+            }
+        }
     }
 }

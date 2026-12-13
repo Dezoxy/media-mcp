@@ -1,13 +1,15 @@
 # Architecture
 
 The model describes the server and optional portal. See the [overview](overview/01-overview.md)
-for scope.
+for scope. The [threat model](security/threat-model.md) covers the actions
+service and its local approval boundary.
 
 ## View register
 
 | Key | Audience | Question | Scope and selection | Update trigger | Visual verification |
 |---|---|---|---|---|---|
-| SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and upstream integrations. Deployment is omitted. | An integration or relationship changes | Pending visual review |
+| SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and upstream integrations. Deployment is omitted. | An integration or relationship changes | Reviewed in Structurizr Local |
+| OwnerActionsTarget | Owner, operator, engineer | How does the owner grant and run an exact provider action? | Owner portal and connector, actions instance, local approval CLI, SQLite journal and provider APIs. Diagnostics and deployment placement omitted. | Action access, approval, journal or provider boundary changes | Reviewed in Structurizr Local |
 
 ## Decisions
 
@@ -27,3 +29,10 @@ for scope.
 - [0014. Container runtime and supply chain](decisions/0014-container-supply-chain.md)
 - [0015. Routine and security updates](decisions/0015-dependency-updates.md)
 - [0016. Synthetic tests and live verification](decisions/0016-test-isolation.md)
+- [0017. Optional provider actions](decisions/0017-optional-actions.md)
+- [0018. Separate runtime instances](decisions/0018-separate-instances.md)
+- [0019. Action risk and authorization](decisions/0019-action-authorization.md)
+- [0020. Plan approval and single-use execution](decisions/0020-action-lifecycle.md)
+- [0021. Private action journal](decisions/0021-action-journal.md)
+- [0022. Asynchronous job verification](decisions/0022-job-verification.md)
+- [0023. Resource and spending limits](decisions/0023-action-limits.md)
