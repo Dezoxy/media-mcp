@@ -82,6 +82,7 @@ separately approved release tag.
 | 2026-12-13 | S011 | Trace a movie or episode | [S011.md](plan/steps/S000-S019/S011.md) |
 | 2026-12-13 | S012 | Optional Lingarr and Wizarr keys | [S012.md](plan/steps/S000-S019/S012.md) |
 | 2026-12-13 | S013 | Actions architecture and approval policy | [S013.md](plan/steps/S000-S019/S013.md) |
+| 2026-12-13 | S014 | Isolated actions runtime | [S014.md](plan/steps/S000-S019/S014.md) |
 
 ### In flight
 

@@ -5,9 +5,10 @@ By default an MCP client launches the executable over stdio without a
 listener. An optional Streamable HTTP transport serves the same tools.
 Neither mode stores a database or requests media bytes.
 
-The [actions roadmap](docs/actions.md) describes the separate owner-only
-service and approval requirements. Diagnostic credentials grant no MCP
-action tools.
+For owner-only previews, run a separate process with
+[`--actions`](docs/actions.md#running-the-isolated-listener). Its own
+configuration controls which advisory tools appear. Neither diagnostic
+mode has access to these tools.
 
 ## Run locally
 
@@ -76,8 +77,8 @@ check access. If Lingarr authentication is disabled upstream, a successful
 request alone cannot establish that the key was validated.
 
 Choose read-only credentials wherever the upstream supports them. Some
-services issue API keys with write privileges. The server limits its own
-requests to fixed GET endpoints regardless of the key's privileges.
+services issue API keys with write privileges. The diagnostic server limits its
+own requests to fixed GET endpoints regardless of the key's privileges.
 
 ## Streamable HTTP for a trusted portal
 

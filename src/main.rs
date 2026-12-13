@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod actions;
 mod alerts;
 mod arr;
 mod collections;
@@ -186,12 +187,14 @@ async fn serve() -> Result<(), &'static str> {
     let http = match (args.next(), args.next()) {
         (None, None) => false,
         (Some(mode), None) if mode == "--http" => true,
+        (Some(mode), None) if mode == "--actions" => return actions::serve().await,
         (Some(mode), None) if mode == "--version" => {
             println!("{APP_VERSION}");
             return Ok(());
         }
-        _ => return Err("usage: media-mcp [--http|--version]"),
+        _ => return Err("usage: media-mcp [--http|--actions|--version]"),
     };
+    actions::reject_mixed_config(false)?;
     let registry = probe::Registry::new(config::load()?)?;
     let upstream = registry
         .endpoints
