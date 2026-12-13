@@ -2,9 +2,9 @@
 
 ## Scope
 
-This is the design for the S013–S024 roadmap. See the [plan](plan.md)
-for delivery status and the [threat model](architecture/security/threat-model.md)
-for the controls. Publication, live credentials, external routing and
+The [plan](plan.md) and [threat model](architecture/security/threat-model.md)
+cover the owner actions service. Follow the [readiness checklist](action-readiness.md)
+before enabling it. Publication, live credentials, external routing and
 production execution require separate decisions.
 
 Keep the diagnostic server read-only. Run a second process from the same
@@ -34,7 +34,10 @@ Diagnostic settings and action settings cannot share one environment.
 The listener uses the same Host, Origin, body-size and bearer checks as
 the diagnostic listener. Keep it private. There is no actions stdio mode.
 
-The default allowlist is empty. The only always-present tool is
+An empty allowlist enables no provider actions. The catalogue covers
+22 approvable operations and 13 advisory tools. Configuring an executable
+operation also exposes status, execution, verification, follow-up and
+summary tools. The only always-present tool is
 `action_catalogue`. Unknown names, duplicate names and unknown TOML
 fields prevent startup. Restart the process after editing the config.
 

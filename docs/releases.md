@@ -4,6 +4,11 @@ Release only with explicit owner approval. Confirm that GitHub restricts
 release tag creation to trusted maintainers and blocks tag changes and
 deletion. Check GHCR package permissions before first publication.
 
+Before considering a release, review the [actions acceptance evidence](action-readiness.md)
+on the exact candidate. The branch and pull request image jobs exercise
+the packaged owner flow with a synthetic service on both architectures.
+Release approval grants no permission to enable provider operations.
+
 ## Prepare
 
 1. Use a clean checkout of origin/main with all tags fetched. Confirm both

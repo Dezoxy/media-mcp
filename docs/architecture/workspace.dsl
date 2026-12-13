@@ -1,4 +1,4 @@
-workspace "Media MCP" "Read-only diagnostics and a target design for owner-only media actions." {
+workspace "Media MCP" "Read-only diagnostics and optional, locally approved media actions." {
     !identifiers hierarchical
 
     configuration {
@@ -20,12 +20,13 @@ workspace "Media MCP" "Read-only diagnostics and a target design for owner-only 
         actionOwner = person "Media owner" "Requests action plans and grants exact plans locally." "Target"
         actionPortal = softwareSystem "Owner-only action portal" "Restricts remote action tools to the media owner." "External,Target"
         connector = softwareSystem "Local action connector" "Forwards requests to the loopback actions listener." "External,Target"
+        readiness = softwareSystem "Local readiness reporter" "Checks playback, storage and maintenance for the owner. Required for gated actions." "External,Target"
         media = softwareSystem "Media MCP" "Provides media tools through a Rust MCP server." {
             actions = container "Actions instance" "Plans, rechecks and executes approved provider actions." "Media MCP Rust binary, loopback HTTP" "Target"
             approval = container "Owner approval CLI" "Grants approval for the exact plan selected by the owner." "Media MCP Rust binary, local CLI" "Target"
             journal = container "Private action journal" "Stores plans, approvals, execution claims and outcomes." "SQLite" "Target,Database"
         }
-        providers = softwareSystem "Optional upstream services" "Expose media and monitoring status through service APIs." "External"
+        providers = softwareSystem "Optional upstream services" "Expose media and monitoring APIs. Some media APIs support approved actions." "External"
         flodni = softwareSystem "Flodni" "Serves media and exposes library, health and session metadata." "External"
 
         owner -> client "Asks about media health and availability" "Client interface"
@@ -42,8 +43,9 @@ workspace "Media MCP" "Read-only diagnostics and a target design for owner-only 
         actionOwner -> media.approval "Approves an exact plan locally" "CLI" "Target"
         media.approval -> media.journal "Reads plans and grants approvals" "Local SQLite" "Target"
         media.actions -> media.journal "Records plans and claims approved executions" "Local SQLite" "Target"
-        media.actions -> flodni "Rechecks and dispatches" "Allowlisted HTTP" "Target,Flodni action API"
-        media.actions -> providers "Rechecks and dispatches" "Allowlisted HTTP" "Target"
+        readiness -> media.actions "Supplies fresh readiness evidence" "Private local JSON file" "Target"
+        media.actions -> flodni "Probes or checks trackers" "Allowlisted HTTP" "Target,Flodni action API"
+        media.actions -> providers "Submits approved operations" "Allowlisted HTTP" "Target"
     }
 
     views {
