@@ -1,0 +1,130 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Keeps every pinned version current. Renovate finds GitHub Actions (and pins them to commit hashes), lock files, Dockerfiles, Helm charts and Terraform by itself; the expressions below read the pins it cannot find.",
+    "One grouped pull request per group, on the first day of the month. The hourly limit of the recommended preset is off, since one day a month is the limit; at most 20 are open at once. Nothing is merged by Renovate: the plan's merge rule says who merges.",
+    "A new pin in the Makefile or a workflow needs a reader here; tests/test_renovate_config.py fails when a pin of a shape it knows has none. templates/README.md says how a new repository extends this file.",
+    "Advisories are GitHub's: its own security updates open those pull requests, so Renovate's are off and no advisory gets two."
+  ],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits"
+  ],
+  "timezone": "Europe/Budapest",
+  "schedule": [
+    "* * 1 * *"
+  ],
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 20,
+  "rebaseWhen": "behind-base-branch",
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "* * 1 * *"
+    ]
+  },
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^templates/github/workflows/[^/]+\\.ya?ml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "An image pinned by tag and digest in a KEY=value line.",
+      "managerFilePatterns": [
+        "/^Makefile$/"
+      ],
+      "matchStrings": [
+        "=\\s*(?<depName>[a-z0-9][a-z0-9./-]*):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The three images of the documentation toolchain, wherever the Makefile or a script names one (a default and the comment that repeats it move together).",
+      "managerFilePatterns": [
+        "/^Makefile$/",
+        "/^scripts/[^/]+\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?<depName>structurizr/structurizr|pandoc/extra|minlag/mermaid-cli):(?<currentValue>\\d[\\w.-]*\\w)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "A version on the line under a '# renovate: datasource=... depName=...' comment; a KEY_DIGEST line right below it is the image's digest.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/^templates/github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\n\\s*[A-Z][A-Z0-9_]*(?:=|: )\"?(?<currentValue>[^\"\\s]+)\"?(?:\\n[A-Z][A-Z0-9_]*_DIGEST=(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "The MCP server that npx runs at a pinned version.",
+      "managerFilePatterns": [
+        "/^\\.mcp\\.json$/",
+        "/^\\.codex/config\\.toml\\.example$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>(?:@[a-z0-9-]+/)?[a-z][a-z0-9-]*)@(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "npm"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "A release is proposed once it is a week old: a bad one has usually been withdrawn by then. Only for sources that say when a release was made.",
+      "matchDatasources": [
+        "npm",
+        "pypi",
+        "github-tags",
+        "github-releases",
+        "helm",
+        "terraform-provider"
+      ],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "One pull request for the GitHub Actions.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action"
+      ],
+      "groupName": "github actions"
+    },
+    {
+      "description": "One pull request for the documentation toolchain.",
+      "matchPackageNames": [
+        "structurizr/structurizr",
+        "pandoc/extra",
+        "minlag/mermaid-cli",
+        "gitleaks/gitleaks"
+      ],
+      "groupName": "tooling",
+      "prBodyNotes": [
+        "Structurizr and gitleaks run in required checks. Pandoc and Mermaid run only in `Docs / Architecture PDF`, which is not required: read its result before merging."
+      ]
+    },
+    {
+      "description": "The MCP server runs on the owner's laptop through npx, with control of a browser: its update is the owner's to read and merge.",
+      "matchPackageNames": [
+        "chrome-devtools-mcp"
+      ],
+      "groupName": "mcp server",
+      "prBodyNotes": [
+        "This package runs on the owner's laptop with control of a browser. The owner reads the release notes and merges; a session does not."
+      ]
+    }
+  ]
+}

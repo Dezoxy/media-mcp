@@ -1,0 +1,18 @@
+.DS_Store
+._*
+
+# Structurizr: regenerated on every load while all views use autoLayout.
+# Authoring uses automatic layout; do not introduce maintained coordinates.
+docs/architecture/workspace.json
+docs/architecture/.structurizr/
+docs/architecture/generated/
+__pycache__/
+/target/
+.env
+.env.*
+!.env.example
+.context/
+.claude/settings.local.json
+.codex/config.toml
+*.pem
+*.key

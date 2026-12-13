@@ -1,0 +1,35 @@
+# Recommended Codex configuration for a repository built from this base.
+# Approval, sandbox and model are the user's own choice, so copy or merge this
+# into the user's ~/.codex/config.toml. From the repository Codex reads
+# AGENTS.md and the skills in .agents/skills/, and, once the user has trusted
+# the project, .codex/hooks.json, .codex/rules/*.rules and .codex/config.toml.
+
+# model = "gpt-5-codex"          # set to your available Codex model
+
+# Approval and sandbox are how Codex enforces the same boundary as the
+# Claude Code hooks and command lists in .claude/settings.json:
+approval_policy = "on-request"       # ask before risky or destructive commands
+sandbox_mode    = "workspace-write"  # writes confined to the repo
+
+[sandbox_workspace_write]
+network_access = false               # no surprise network; approve explicitly
+
+# MCP: the same chrome-devtools server as .mcp.json, at the same pin, with
+# Google's usage statistics, CrUX lookups and update checks off. With
+# network_access = false above, npx needs an explicit approval to fetch it.
+[mcp_servers.chrome-devtools]
+command = "npx"
+args    = ["-y", "chrome-devtools-mcp@1.10.1", "--no-usage-statistics", "--no-performance-crux"]
+env     = { CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = "1" }
+
+# Hooks: .codex/hooks.json runs the shell hooks Claude Code runs, through
+# the .codex/hooks link (a folder with the same files in a Codex-only
+# repository). GateGuard, the session hooks and the slash commands are Claude
+# Code only.
+# Agents: .codex/agents/*.toml are generated from .claude/agents/*.md by
+# scripts/codex_agents.py; edit the Claude file, then run the script. In a
+# Codex-only repository the .toml files are the source: edit them in place.
+# Command rules: a repository's own allow and forbid lists go in
+# .codex/rules/<name>.rules as prefix_rule(...) entries. `allow` runs the
+# command outside the sandbox, so allow nothing that runs repository code.
+# Test one: codex execpolicy check --rules .codex/rules/<name>.rules -- <command>
