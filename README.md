@@ -4,6 +4,15 @@ A Rust MCP server for read-only Flodni diagnostics. An MCP client launches
 the executable over standard input and output. It opens no listening port,
 stores no database and does not request media bytes.
 
+## HTTP development status
+
+The HTTP transport is under review. The executable rejects `--http` before
+binding a socket until an authentication verifier is configured in the code.
+There is no production HTTP credential setting or portal deployment yet.
+The intended endpoint is a stateless `/mcp` route restricted to loopback.
+It shares the stdio tool handlers and limits. It rejects browser origins
+and query strings, and caps request bodies at 64 KiB.
+
 ## Run locally
 
 Build with stable Rust, a C toolchain and CMake for the TLS dependency.

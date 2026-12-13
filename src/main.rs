@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod flodni;
+mod http;
 
 use flodni::Flodni;
 use rmcp::{
@@ -78,6 +79,12 @@ impl Media {
 }
 
 async fn serve() -> Result<(), &'static str> {
+    let mut args = env::args_os().skip(1);
+    let http = match (args.next(), args.next()) {
+        (None, None) => false,
+        (Some(mode), None) if mode == "--http" => true,
+        _ => return Err("usage: media-mcp [--http]"),
+    };
     let url = env::var("FLODNI_URL").map_err(|_| "set FLODNI_URL")?;
     let token =
         env::var("FLODNI_TOKEN").map_err(|_| "set FLODNI_TOKEN to a dedicated read token")?;
@@ -86,6 +93,9 @@ async fn serve() -> Result<(), &'static str> {
         slots: Arc::new(Semaphore::new(4)),
         tool_router: Media::tool_router(),
     };
+    if http {
+        return http::serve(server).await;
+    }
     server
         .serve(stdio())
         .await

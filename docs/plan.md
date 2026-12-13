@@ -12,6 +12,7 @@ product changes in separate commits.
 |---|---|---|---|
 | S000 | Establish the public repository base | The shared checks pass and main contains the harness | — |
 | S001 | Add the read-only Flodni tools | An MCP client can exercise the tools against a test upstream | S000 |
+| S002 | Add authenticated HTTP | The HTTP and stdio tests pass against a synthetic upstream | S001 |
 
 ### Follow-up backlog
 
@@ -25,7 +26,8 @@ requests to Flodni. The tests exercise the MCP entry point.
 
 ## Part D — Open questions
 
-The project uses the MIT license. Authenticated Streamable HTTP will follow in a separate PR.
+The project uses the MIT license. Decide whether the portal or Media MCP
+validates user identity.
 
 ## Part E — Where the steps stand
 
@@ -46,5 +48,6 @@ Four read-only tools are available over stdio.
 
 | Started | Step | Title | Status | File |
 |---|---|---|---|---|
+| 2026-12-13 | S002 | Add authenticated HTTP | doing | [S002.md](plan/steps/S000-S019/S002.md) |
 
 <!-- plan-progress: end -->
