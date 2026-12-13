@@ -410,6 +410,33 @@ A bad probe or missing import is a reason to investigate. Automatic
 replacement, link changes and other high-risk repairs have no execution
 path here. Recheck readability and recovery options independently.
 
+## Monitor the actions instance
+
+Call `action_summary` with `{}` over the owner connection when at least
+one executable operation is enabled. It reads a single private SQLite
+snapshot and contacts no service. The fixed fields contain only counts,
+limits and observation time in Unix seconds. There are no per-item
+labels, operation names, identifiers, private payloads or public metrics.
+
+| Field | How to interpret it |
+|---|---|
+| `events_24h` | Transitions recorded in the last 24 hours for retained plans. A single plan can contribute several events |
+| `retained_plans` | Current states in the 30-day window. Each plan contributes once. Expiration can appear before maintenance records its event |
+| `unresolved` | Accepted, running and unknown plans, including a separate count of unknown outcomes older than one day |
+| `capacity` | Current durable claim against the single dispatch slot |
+| `quotas` | Rolling proposal and dispatch claim counts and limits. Includes stale claims that never reached a provider |
+
+Review new unknown outcomes, interrupted submissions, long-running
+claims and repeated failures. Check the original plan with `action_status`
+and reconcile independently before further work. Counts cannot identify
+the affected target or prove a provider succeeded. Keep the original
+plan ID privately if follow-up is necessary. A zero count after journal
+expiry cannot establish that nothing happened.
+
+Counts include activity under earlier policies during retention.
+The per-process engine call limit still applies to summaries and resets
+at process restart. It is separate from the durable quotas above.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates

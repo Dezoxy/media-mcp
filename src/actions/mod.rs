@@ -218,6 +218,19 @@ impl Actions {
 #[tool_router(router=lifecycle)]
 impl Actions {
     #[tool(
+        description = "Read aggregate counts of recent transitions, unresolved plans and durable quota usage in the private owner journal. No targets or provider calls.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn action_summary(&self, Parameters(_): Parameters<Empty>) -> CallToolResult {
+        self.apply(|engine| async move { engine.summary().await })
+            .await
+    }
+
+    #[tool(
         description = "Review the next safe step for an existing plan and independent checks to run on the separate diagnostic connection. No approvals, dispatch or provider reads. Never infer repair or repeat an uncertain action.",
         annotations(
             read_only_hint = true,
