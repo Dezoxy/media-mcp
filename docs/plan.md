@@ -91,6 +91,7 @@ separately approved release tag.
 | 2026-12-13 | S020 | Flodni active checks | [S020.md](plan/steps/S020-S039/S020.md) |
 | 2026-12-13 | S021 | Plex maintenance | [S021.md](plan/steps/S020-S039/S021.md) |
 | 2026-12-13 | S022 | Cross-service remediation | [S022.md](plan/steps/S020-S039/S022.md) |
+| 2026-12-13 | S023 | Action observability | [S023.md](plan/steps/S020-S039/S023.md) |
 
 ### In flight
 
