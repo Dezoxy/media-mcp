@@ -226,6 +226,54 @@ reported success. The result code distinguishes queue or file evidence,
 no observed acquisition and inconclusive checks. A file can appear
 independently of the search. Check imports and playback separately.
 
+## Seerr requests
+
+The service key can act as an administrator. Keep it private and use
+a separate limited Seerr account for creating requests. Only creation
+requires a configured `requester_id` above 1 in `[providers.seerr]`.
+Use a numeric ID belonging to the intended requester. The example uses
+synthetic settings.
+
+```toml
+allow = ["seerr_request_movie", "seerr_request_season"]
+state_dir = "state"
+readiness_file = "readiness.json"
+
+[providers.seerr]
+url = "http://127.0.0.1:5055"
+api_key_file = "seerr.key"
+requester_id = 2
+```
+
+| Operation | Exact target and effect |
+|---|---|
+| `seerr_request_movie` | `target_id` is a TMDb movie ID. Request the normal quality version |
+| `seerr_request_season` | `target_id` is a TMDb TV ID. Include one positive `season` |
+| `seerr_approve_request` | `target_id` is the pending request ID. Approval may start acquisition immediately |
+| `seerr_decline_request` | `target_id` is the pending request ID. Decline the entire request |
+
+Creation requires an explicit effective requester with only ordinary
+request permission for the relevant media. The server verifies identity,
+permissions, quota and catalogue evidence. It refuses auto-approval,
+administration, quota overrides and unexpected privileges. A request
+can trigger notifications and lead to acquisition. Verify that Seerr
+honors the explicit actor header before enabling any tool.
+
+Decisions use the management actor with ID 1, each with a fresh owner
+approval. Check the exact identity, quality and season set locally.
+The server rejects unsupported overrides and rechecks pending state and
+revision. Creation and approval require fresh readiness evidence. A
+decline does not start acquisition. No caller can select an account,
+root folder, server, profile, tags or quota bypass.
+
+Upstream permissions and request revisions can change in the interval
+between read and submission. Server defaults can affect destination and
+acquisition. Missing catalogue tracking information can also result
+from a failed lookup. The server still relies on Seerr's create-time
+duplicate, quota and availability checks. Verification checks the recorded
+request state and scope. A failed handoff and an already completed request
+have distinct result codes. Check jobs, files and playback separately.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates

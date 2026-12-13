@@ -8,6 +8,7 @@ mod journal;
 mod local;
 mod operation;
 mod readiness;
+mod seerr;
 
 use engine::Engine;
 use operation::{Op, Spec};
