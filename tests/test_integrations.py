@@ -139,6 +139,29 @@ class MediaMcpProcess(unittest.TestCase):
         return self.request("tools/call", {"name": tool, "arguments": arguments or {}})
 
 
+class OptionalKeys(MediaMcpProcess):
+    def test_public_checks_never_receive_optional_keys(self):
+        lingarr, jobs, _ = self.upstream({"/api/version": {"currentVersion": "1.5.0"}})
+        wizarr, users, _ = self.upstream({"/health": {"status": "ok"}})
+        config = self.home / "services.toml"
+        with config.open("w") as out:
+            for name, origin in (("lingarr", lingarr), ("wizarr", wizarr)):
+                (self.home / name).write_text(f"fixture-{name}-secret")
+                print(f'[integrations.{name}]', 'enabled = true', f'url = "{origin}"',
+                      f'api_key_file = "{name}"', sep="\n", file=out)
+        self.start({"MEDIA_MCP_CONFIG": str(config)})
+        names = {t["name"] for t in self.request("tools/list", {})["tools"]}
+        self.assertTrue({"lingarr_queue", "wizarr_status"} <= names)
+        for tool in ("media_connectivity", "media_diagnostics"):
+            rows = self.call(tool)["structuredContent"]["services"]
+            self.assertEqual(len(rows), 2)
+            for row in rows:
+                self.assertEqual(row["status"], "ok")
+                self.assertIsNone(row["authenticated"])
+        self.assertEqual(jobs, [("GET", "/api/version", None, None, None)] * 2)
+        self.assertEqual(users, [("GET", "/health", None, None, None)] * 2)
+
+
 class MediaIntegrations(MediaMcpProcess):
     def setUp(self):
         super().setUp()

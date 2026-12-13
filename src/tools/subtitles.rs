@@ -34,6 +34,18 @@ struct Wanted {
 #[tool_router(router = subtitle_tools, vis = "pub(crate)")]
 impl Media {
     #[tool(
+        description = "Read ten Lingarr translation requests per page, including finished jobs. Page one is the newest. Job counts include history.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn lingarr_queue(&self, Parameters(input): Parameters<super::Page>) -> CallToolResult {
+        self.run(crate::lingarr::lingarr_queue(
+            &self.registry,
+            input.number(),
+        ))
+        .await
+    }
+
+    #[tool(
         description = "Read available and missing subtitle variants recorded by Bazarr for a local Radarr movie ID. Does not read files.",
         annotations(read_only_hint = true, destructive_hint = false)
     )]

@@ -7,6 +7,7 @@ mod downloads;
 mod flodni;
 mod http;
 mod imports;
+mod lingarr;
 mod metrics;
 mod monitoring;
 mod playback;
@@ -16,6 +17,7 @@ mod safe;
 mod subtitles;
 mod tools;
 mod trace;
+mod wizarr;
 
 use flodni::Flodni;
 use rmcp::{
@@ -215,6 +217,7 @@ async fn serve() -> Result<(), &'static str> {
                     || registry.endpoints.iter().any(|e| {
                         let prefix = e.name.replace('-', "_") + "_";
                         name.starts_with(&prefix)
+                            && (!probe::optional_key(&e.name) || e.token.is_some())
                     })
             }
         };

@@ -15,3 +15,6 @@ for scope.
 - [0002. Delegate sign-in to the portal](decisions/0002-portal-authentication.md)
 - [0003. Calendar releases](decisions/0003-calendar-releases.md)
 - [0004. Diagnostic metadata](decisions/0004-diagnostic-metadata.md)
+- [0005. Rust and Go trade-offs](decisions/0005-rust-and-go-trade-offs.md)
+- [0006. Verify identities in traces](decisions/0006-trace-evidence.md)
+- [0007. Optional provider keys](decisions/0007-optional-provider-keys.md)

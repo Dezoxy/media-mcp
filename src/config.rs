@@ -103,7 +103,9 @@ fn load_with(
         let url = url.ok_or("enabled integration needs a URL")?;
         validate_origin(&url)?;
         match &token {
-            Some(_) if !needs_token(name) => return Err("unexpected credential for public check"),
+            Some(_) if !needs_token(name) && !crate::probe::optional_key(name) => {
+                return Err("unexpected credential for public check");
+            }
             Some(value) => validate_token(value)?,
             None if needs_token(name) => return Err("enabled integration needs a credential"),
             None => {}

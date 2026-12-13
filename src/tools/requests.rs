@@ -13,8 +13,20 @@ struct Requests {
     pending_only: Option<bool>,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WizarrStatus {}
+
 #[tool_router(router = request_tools, vis = "pub(crate)")]
 impl Media {
+    #[tool(
+        description = "Read aggregate Wizarr user, invitation, pending and expired counts without listing accounts or invite codes.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn wizarr_status(&self, Parameters(_): Parameters<WizarrStatus>) -> CallToolResult {
+        self.run(crate::wizarr::status(&self.registry)).await
+    }
+
     #[tool(
         description = "Read Seerr request counts. Status counts overlap. Processing means approved but unavailable and does not prove a download is active.",
         annotations(read_only_hint = true, destructive_hint = false)

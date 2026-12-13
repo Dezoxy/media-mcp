@@ -22,6 +22,7 @@ product changes in separate commits.
 | S009 | Requests and collections | Operators can distinguish request approval from availability and inspect collection run signals | S008 |
 | S010 | Monitoring diagnostics | Operators can inspect aggregate alerts and fixed media and log queries without retrieving labels or logs | S009 |
 | S011 | Trace a movie or episode | An operator can correlate request, library, import and playback evidence by ID with per-source gaps | S010 |
+| S012 | Optional Lingarr and Wizarr keys | Keys enable bounded request history and aggregate counts without changing public probes | S008, S009 |
 
 ### Follow-up backlog
 
@@ -64,6 +65,7 @@ separately approved release tag.
 | 2026-12-13 | S009 | Requests and collections | [S009.md](plan/steps/S000-S019/S009.md) |
 | 2026-12-13 | S010 | Monitoring diagnostics | [S010.md](plan/steps/S000-S019/S010.md) |
 | 2026-12-13 | S011 | Trace a movie or episode | [S011.md](plan/steps/S000-S019/S011.md) |
+| 2026-12-13 | S012 | Optional Lingarr and Wizarr keys | [S012.md](plan/steps/S000-S019/S012.md) |
 
 ### In flight
 
