@@ -51,6 +51,14 @@ operations! {
         "Add one standard series and monitor all episodes. The initial scan may import files. Automatic acquisition can follow.";
     MovieAdd, "radarr_add_movie", "radarr", "L2",
         "Add and monitor one movie. The initial scan may import files. Automatic acquisition can follow.";
+    RequestMovie, "seerr_request_movie", "seerr", "L2",
+        "Request one TMDb movie as the configured limited requester. A request can notify others and lead to acquisition.";
+    RequestSeason, "seerr_request_season", "seerr", "L2",
+        "Request one numbered season of a TMDb series as the limited requester. Acquisition and notifications may follow.";
+    RequestApprove, "seerr_approve_request", "seerr", "L2",
+        "Approve the entire pending Seerr request as the management actor. This can acquire content immediately using server defaults.";
+    RequestDecline, "seerr_decline_request", "seerr", "L2",
+        "Decline the entire pending Seerr request as the management actor. The requester may be notified.";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,11 +119,25 @@ struct Season {
     season: i32,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RequestSeason {
+    /// TMDb TV ID.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    /// Single ordinary season, excluding specials.
+    #[schemars(range(min = 1))]
+    season: i32,
+}
+
 impl Op {
     pub fn needs_readiness(self) -> bool {
         matches!(
             self,
-            Self::SeriesRefresh
+            Self::RequestMovie
+                | Self::RequestSeason
+                | Self::RequestApprove
+                | Self::SeriesRefresh
                 | Self::MovieRefresh
                 | Self::EpisodeSearch
                 | Self::SeasonSearch
@@ -127,7 +149,11 @@ impl Op {
     pub fn read_back(self) -> bool {
         matches!(
             self,
-            Self::EpisodeMonitor
+            Self::RequestMovie
+                | Self::RequestSeason
+                | Self::RequestApprove
+                | Self::RequestDecline
+                | Self::EpisodeMonitor
                 | Self::SeriesMonitor
                 | Self::MovieMonitor
                 | Self::SeriesAdd
@@ -137,6 +163,11 @@ impl Op {
 
     pub fn register(self, server: &mut Actions) -> Result<()> {
         let schema = match self {
+            Self::RequestSeason => schema_for_input::<RequestSeason>(),
+            Self::RequestMovie | Self::RequestApprove | Self::RequestDecline => {
+                schema_for_input::<Target>()
+            }
+
             Self::EpisodeMonitor | Self::SeriesMonitor | Self::MovieMonitor => {
                 schema_for_input::<Monitor>()
             }
@@ -186,6 +217,20 @@ impl Op {
 
     fn parse_spec(self, value: Value) -> Result<Spec> {
         let (id, param) = match self {
+            Self::RequestSeason => {
+                let input: RequestSeason =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                if input.season <= 0 {
+                    return Err("invalid season number");
+                }
+                (input.target_id, Some(input.season.into()))
+            }
+            Self::RequestMovie | Self::RequestApprove | Self::RequestDecline => {
+                let input: Target =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                (input.target_id, None)
+            }
+
             Self::SeasonSearch => {
                 let input: Season =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
@@ -224,6 +269,28 @@ impl Op {
 impl Spec {
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
+            (Op::RequestMovie, [tmdb, 0]) if self.param.is_none() && *tmdb == self.target => {
+                Ok(json!({
+                    "tmdb_id":tmdb, "media_type":"movie","limited_requester":true,"acquisition_risk":true,"is_4k":false
+                }))
+            }
+            (Op::RequestSeason, [tmdb, season])
+                if self.param == Some(*season) && *season > 0 && *tmdb == self.target =>
+            {
+                Ok(json!({
+                    "tmdb_id":tmdb,"media_type":"tv","season":season,"limited_requester":true,"acquisition_risk":true,"is_4k":false
+                }))
+            }
+            (
+                Op::RequestApprove | Op::RequestDecline,
+                [_requester, media, tmdb, kind, quality, seasons @ ..],
+            ) if self.param.is_none() && matches!(quality, 0 | 1) && matches!(kind, 1 | 2) => {
+                Ok(json!({
+                    "media_id":media,"tmdb_id":tmdb,"media_type":if *kind==1{"movie"}else{"tv"},"is_4k":*quality==1,"seasons":seasons,
+                    "entire_request":true,"acquisition_risk":self.op==Op::RequestApprove
+                }))
+            }
+
             (Op::EpisodeMonitor, [series, season, episode, prior])
                 if matches!(self.param, Some(0 | 1)) =>
             {
@@ -269,6 +336,9 @@ impl Spec {
 
     pub async fn prepare(self, engine: &Engine) -> Result<Prepared> {
         match self.op {
+            Op::RequestMovie | Op::RequestSeason | Op::RequestApprove | Op::RequestDecline => {
+                super::seerr::prepare(self, engine).await
+            }
             Op::EpisodeSearch
             | Op::SeasonSearch
             | Op::MovieSearch
@@ -283,6 +353,9 @@ impl Spec {
     }
     pub async fn dispatch(self, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
         match self.op {
+            Op::RequestMovie | Op::RequestSeason | Op::RequestApprove | Op::RequestDecline => {
+                super::seerr::dispatch(self, engine, fresh).await
+            }
             Op::EpisodeSearch
             | Op::SeasonSearch
             | Op::MovieSearch
@@ -297,6 +370,9 @@ impl Spec {
     }
     pub async fn verify(self, engine: &Engine, record: &Record) -> Result<Outcome> {
         match self.op {
+            Op::RequestMovie | Op::RequestSeason | Op::RequestApprove | Op::RequestDecline => {
+                super::seerr::verify(self, engine, record).await
+            }
             Op::EpisodeSearch
             | Op::SeasonSearch
             | Op::MovieSearch

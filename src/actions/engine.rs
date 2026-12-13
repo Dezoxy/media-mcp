@@ -76,10 +76,7 @@ impl Engine {
         policy.update(b"media-actions-v1");
         policy.update(Sha256::digest(config.as_bytes()));
         for (name, settings) in settings.providers {
-            let adds = allowed
-                .iter()
-                .any(|op| op.provider() == name && matches!(op, Op::SeriesAdd | Op::MovieAdd));
-            let client = Provider::new(base, settings, adds)?;
+            let client = Provider::new(base, settings, &name, &allowed)?;
             policy.update(Sha256::digest(client.token.as_bytes()));
             providers.insert(name, client);
         }

@@ -17,6 +17,7 @@ use super::Result;
 pub(super) struct ProviderSettings {
     url: String,
     api_key_file: PathBuf,
+    requester_id: Option<i32>,
     quality_profile_id: Option<i32>,
     root_folder_id: Option<i32>,
 }
@@ -26,6 +27,9 @@ pub(super) struct Provider {
     pub url: String,
     pub token: String,
     client: Client,
+    service: String,
+    requester: Option<i64>,
+    management: bool,
     defaults: Option<(i64, i64)>,
 }
 
@@ -35,7 +39,33 @@ impl Provider {
             .ok_or("provider has no configured add defaults")
     }
 
-    pub fn new(base: &Path, config: ProviderSettings, adds: bool) -> Result<Self> {
+    pub fn requester(&self) -> Result<i64> {
+        self.requester.ok_or("limited requester required")
+    }
+
+    pub fn new(
+        base: &Path,
+        config: ProviderSettings,
+        service: &str,
+        allowed: &[super::Op],
+    ) -> Result<Self> {
+        use super::Op;
+        let adds = allowed
+            .iter()
+            .any(|op| op.provider() == service && matches!(op, Op::MovieAdd | Op::SeriesAdd));
+        let create = service == "seerr"
+            && allowed
+                .iter()
+                .any(|op| matches!(op, Op::RequestMovie | Op::RequestSeason));
+        let management = service == "seerr"
+            && allowed
+                .iter()
+                .any(|op| matches!(op, Op::RequestApprove | Op::RequestDecline));
+        let requester = match (create, config.requester_id) {
+            (true, Some(id)) if id > 1 => Some(i64::from(id)),
+            (false, None) => None,
+            _ => return Err("configure a limited Seerr requester only when creating requests"),
+        };
         let defaults = match (adds, config.quality_profile_id, config.root_folder_id) {
             (false, None, None) => None,
             (true, Some(quality), Some(root)) if quality > 0 && root > 0 => {
@@ -58,6 +88,9 @@ impl Provider {
             token,
             client,
             defaults,
+            service: service.to_owned(),
+            requester,
+            management,
         })
     }
 
@@ -77,6 +110,43 @@ impl Provider {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<reqwest::Response> {
+        if self.service == "seerr" {
+            return Err("explicit Seerr actor required");
+        }
+        self.build(method, path, query, body)?
+            .send()
+            .await
+            .map_err(|_| "provider unavailable")
+    }
+
+    pub async fn seerr(
+        &self,
+        actor: i64,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value)> {
+        if self.service != "seerr"
+            || !(self.requester == Some(actor) || (actor == 1 && self.management))
+        {
+            return Err("unauthorized Seerr actor");
+        }
+        let response = self
+            .build(method, path, &[], body)?
+            .header("X-API-User", actor.to_string())
+            .send()
+            .await
+            .map_err(|_| "Seerr unavailable")?;
+        Self::decode(response).await
+    }
+
+    fn build(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&Value>,
+    ) -> Result<reqwest::RequestBuilder> {
         let mut key = HeaderValue::from_str(&self.token).map_err(|_| "invalid credential")?;
         key.set_sensitive(true);
         let mut url = reqwest::Url::parse(&format!("{}{path}", self.url))
@@ -92,7 +162,7 @@ impl Provider {
             }
             request = request.header(CONTENT_TYPE, "application/json").body(bytes);
         }
-        request.send().await.map_err(|_| "provider unavailable")
+        Ok(request)
     }
 
     pub async fn send(
@@ -102,8 +172,11 @@ impl Provider {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<(u16, Value)> {
+        Self::decode(self.request(method, path, query, body).await?).await
+    }
+
+    async fn decode(mut response: reqwest::Response) -> Result<(u16, Value)> {
         const LIMIT: usize = 2 * 1024 * 1024;
-        let mut response = self.request(method, path, query, body).await?;
         let status = response.status().as_u16();
         if !response.status().is_success() {
             return Ok((status, Value::Null));
