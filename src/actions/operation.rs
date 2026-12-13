@@ -41,6 +41,16 @@ operations! {
         "Refresh one series. May rescan files, reconcile folders, change metadata or trigger acquisition. Requires idle playback and healthy storage.";
     MovieRefresh, "radarr_refresh_movie", "radarr", "L2",
         "Refresh one movie. May rescan files, reconcile folders or change metadata. Requires idle playback and healthy storage.";
+    EpisodeSearch, "sonarr_search_episode", "sonarr", "L2",
+        "Search for a missing episode. Sonarr may grab releases immediately, including multi-episode releases.";
+    SeasonSearch, "sonarr_search_season", "sonarr", "L2",
+        "Search for one entirely missing season. Sonarr may grab multiple releases immediately.";
+    MovieSearch, "radarr_search_movie", "radarr", "L2",
+        "Search for a missing movie. Radarr may immediately grab a release.";
+    SeriesAdd, "sonarr_add_series", "sonarr", "L2",
+        "Add one standard series and monitor all episodes. The initial scan may import files. Automatic acquisition can follow.";
+    MovieAdd, "radarr_add_movie", "radarr", "L2",
+        "Add and monitor one movie. The initial scan may import files. Automatic acquisition can follow.";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,19 +95,43 @@ struct Monitor {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Target {
-    /// Local provider ID.
+    /// Local provider ID. For adds use a TVDB series ID or TMDb movie ID.
     #[schemars(range(min = 1))]
     target_id: i32,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Season {
+    /// Local Sonarr series ID.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    /// Sonarr season number. Zero selects specials.
+    #[schemars(range(min = 0))]
+    season: i32,
+}
+
 impl Op {
     pub fn needs_readiness(self) -> bool {
-        matches!(self, Self::SeriesRefresh | Self::MovieRefresh)
+        matches!(
+            self,
+            Self::SeriesRefresh
+                | Self::MovieRefresh
+                | Self::EpisodeSearch
+                | Self::SeasonSearch
+                | Self::MovieSearch
+                | Self::SeriesAdd
+                | Self::MovieAdd
+        )
     }
     pub fn read_back(self) -> bool {
         matches!(
             self,
-            Self::EpisodeMonitor | Self::SeriesMonitor | Self::MovieMonitor
+            Self::EpisodeMonitor
+                | Self::SeriesMonitor
+                | Self::MovieMonitor
+                | Self::SeriesAdd
+                | Self::MovieAdd
         )
     }
 
@@ -106,7 +140,13 @@ impl Op {
             Self::EpisodeMonitor | Self::SeriesMonitor | Self::MovieMonitor => {
                 schema_for_input::<Monitor>()
             }
-            Self::SeriesRefresh | Self::MovieRefresh => schema_for_input::<Target>(),
+            Self::SeasonSearch => schema_for_input::<Season>(),
+            Self::EpisodeSearch
+            | Self::MovieSearch
+            | Self::SeriesAdd
+            | Self::MovieAdd
+            | Self::SeriesRefresh
+            | Self::MovieRefresh => schema_for_input::<Target>(),
         }
         .map_err(|_| "invalid action schema")?;
         let attr = Tool::new(
@@ -146,7 +186,20 @@ impl Op {
 
     fn parse_spec(self, value: Value) -> Result<Spec> {
         let (id, param) = match self {
-            Self::SeriesRefresh | Self::MovieRefresh => {
+            Self::SeasonSearch => {
+                let input: Season =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                if input.season < 0 {
+                    return Err("invalid season number");
+                }
+                (input.target_id, Some(input.season.into()))
+            }
+            Self::EpisodeSearch
+            | Self::MovieSearch
+            | Self::SeriesAdd
+            | Self::MovieAdd
+            | Self::SeriesRefresh
+            | Self::MovieRefresh => {
                 let input: Target =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
                 (input.target_id, None)
@@ -191,12 +244,36 @@ impl Spec {
                     "provider_id":external,"single_title":true,"requires_readiness":true
                 }))
             }
+            (Op::EpisodeSearch, [series, tvdb, season, episode, tvdb_episode])
+                if self.param.is_none() =>
+            {
+                Ok(json!({
+                    "series_id":series,"tvdb_series_id":tvdb,"season":season,"episode":episode,"tvdb_episode_id":tvdb_episode
+                }))
+            }
+            (Op::SeasonSearch, [tvdb, season, episodes @ ..])
+                if self.param == Some(*season) && (1..=100).contains(&episodes.len()) =>
+            {
+                Ok(json!({
+                    "tvdb_series_id":tvdb,"season":season,"episode_ids":episodes
+                }))
+            }
+            (Op::MovieSearch, [tmdb]) if self.param.is_none() => Ok(json!({"tmdb_id":tmdb})),
+            (Op::MovieAdd | Op::SeriesAdd, [profile, root]) if self.param.is_none() => Ok(json!({
+                "external_id_type":if self.op==Op::MovieAdd {"tmdb"}else{"tvdb"},
+                "quality_profile_id":profile,"root_folder_id":root,"monitored":true,"search_on_add":false
+            })),
             _ => Err("invalid approval scope"),
         }
     }
 
     pub async fn prepare(self, engine: &Engine) -> Result<Prepared> {
         match self.op {
+            Op::EpisodeSearch
+            | Op::SeasonSearch
+            | Op::MovieSearch
+            | Op::SeriesAdd
+            | Op::MovieAdd => super::acquire::prepare(self, engine).await,
             Op::EpisodeMonitor
             | Op::SeriesMonitor
             | Op::MovieMonitor
@@ -206,6 +283,11 @@ impl Spec {
     }
     pub async fn dispatch(self, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
         match self.op {
+            Op::EpisodeSearch
+            | Op::SeasonSearch
+            | Op::MovieSearch
+            | Op::SeriesAdd
+            | Op::MovieAdd => super::acquire::dispatch(self, engine, fresh).await,
             Op::EpisodeMonitor
             | Op::SeriesMonitor
             | Op::MovieMonitor
@@ -215,6 +297,11 @@ impl Spec {
     }
     pub async fn verify(self, engine: &Engine, record: &Record) -> Result<Outcome> {
         match self.op {
+            Op::EpisodeSearch
+            | Op::SeasonSearch
+            | Op::MovieSearch
+            | Op::SeriesAdd
+            | Op::MovieAdd => super::acquire::verify(self, engine, record).await,
             Op::EpisodeMonitor
             | Op::SeriesMonitor
             | Op::MovieMonitor

@@ -85,6 +85,7 @@ separately approved release tag.
 | 2026-12-13 | S014 | Isolated actions runtime | [S014.md](plan/steps/S000-S019/S014.md) |
 | 2026-12-13 | S015 | Approval and execution journal | [S015.md](plan/steps/S000-S019/S015.md) |
 | 2026-12-13 | S016 | Single-item monitoring and refresh | [S016.md](plan/steps/S000-S019/S016.md) |
+| 2026-12-13 | S017 | Acquisition controls | [S017.md](plan/steps/S000-S019/S017.md) |
 
 ### In flight
 

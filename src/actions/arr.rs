@@ -17,16 +17,17 @@ fn number(value: &Value, key: &str, min: i64) -> Result<i64> {
         .ok_or("missing numeric evidence")
 }
 
-fn media_identity(op: Op) -> (&'static str, &'static str) {
-    match op {
+fn media_identity(op: Op) -> Result<(&'static str, &'static str)> {
+    Ok(match op {
         Op::EpisodeMonitor => ("episode", "seriesId"),
         Op::SeriesMonitor | Op::SeriesRefresh => ("series", "tvdbId"),
         Op::MovieMonitor | Op::MovieRefresh => ("movie", "tmdbId"),
-    }
+        _ => return Err("invalid monitoring or refresh operation"),
+    })
 }
 
 async fn item(spec: Spec, provider: &Provider) -> Result<Value> {
-    let (resource, _) = media_identity(spec.op);
+    let (resource, _) = media_identity(spec.op)?;
     let item = provider
         .get(&format!("/api/v3/{resource}/{}", spec.target), &[])
         .await?;
@@ -40,13 +41,13 @@ fn refresh_command(op: Op) -> Option<(&'static str, &'static str)> {
     match op {
         Op::SeriesRefresh => Some(("RefreshSeries", "seriesIds")),
         Op::MovieRefresh => Some(("RefreshMovie", "movieIds")),
-        Op::EpisodeMonitor | Op::SeriesMonitor | Op::MovieMonitor => None,
+        _ => None,
     }
 }
 
 async fn scope(spec: Spec, provider: &Provider) -> Result<Vec<i64>> {
     let item = item(spec, provider).await?;
-    let (_, identity_key) = media_identity(spec.op);
+    let (_, identity_key) = media_identity(spec.op)?;
     let mut scope = vec![number(&item, identity_key, 1)?];
     if spec.op == Op::EpisodeMonitor {
         scope.push(number(&item, "seasonNumber", 0)?);
@@ -155,7 +156,7 @@ pub(super) async fn dispatch(spec: Spec, engine: &Engine, _fresh: Prepared) -> R
         Op::EpisodeMonitor => ("/api/v3/episode/monitor", "episodeIds", 202),
         Op::SeriesMonitor => ("/api/v3/series/editor", "seriesIds", 202),
         Op::MovieMonitor => ("/api/v3/movie/editor", "movieIds", 200),
-        Op::SeriesRefresh | Op::MovieRefresh => return Err("invalid monitoring operation"),
+        _ => return Err("invalid monitoring operation"),
     };
     let monitored = match spec.param {
         Some(0) => false,

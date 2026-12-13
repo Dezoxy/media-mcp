@@ -187,6 +187,45 @@ into the container so replacements remain visible. Missing or invalid
 evidence blocks planning and dispatch. A change after the final check
 is still possible. The integration does not install a reporter.
 
+## Acquisition controls
+
+A search allows the provider to choose a release and start downloading
+immediately. A title add enables monitoring. Require fresh readiness
+evidence for both. Supply positive numeric IDs only.
+
+| Tool | Target and scope |
+|---|---|
+| `sonarr_search_episode` | `target_id` is one missing, aired Sonarr episode |
+| `sonarr_search_season` | `target_id` is a Sonarr series. Supply `season`, including zero for specials |
+| `radarr_search_movie` | `target_id` is one available, released, missing Radarr movie |
+| `sonarr_add_series` | `target_id` is a TVDB ID for a confirmed standard series |
+| `radarr_add_movie` | `target_id` is a TMDb movie ID |
+
+Search requires monitored records, consistent evidence of missing files
+and no detected conflict in the provider queue. A season must have
+1–100 uniquely identified, eligible episodes. Sonarr checks the whole
+season for queue conflicts. It can select a multi-episode release that
+also affects neighboring episodes, including potential upgrades. Keep
+search disabled if that behavior is unacceptable. Calls scoped to an
+existing title cannot detect every unassociated queue entry. Another
+writer can change the queue after the last check.
+
+Only when enabling an add, include `quality_profile_id` and
+`root_folder_id` as positive integers in that provider's table.
+The server resolves both from the provider. It blocks duplicate targets,
+ambiguous or incomplete queues, inaccessible roots, missing free space,
+and any folders the provider reports as unmapped. The first 100 queue
+entries must cover the whole queue. A missing root inventory blocks the
+operation. These checks cannot guarantee an empty destination when the
+initial scan runs. Adds disable explicit search on add. The initial scan
+can import existing files and monitoring can acquire new releases later.
+
+A verified add means an independent lookup matched the item, approved
+profile and root. A verified search means the exact provider command
+reported success. The result code distinguishes queue or file evidence,
+no observed acquisition and inconclusive checks. A file can appear
+independently of the search. Check imports and playback separately.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates
