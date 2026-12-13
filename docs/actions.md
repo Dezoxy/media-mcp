@@ -392,9 +392,13 @@ With the guarded Lingarr API, `lingarr_start_translation` accepts a
 Lingarr media ID as `target_id` and `media_type` of `movie` or `episode`.
 `lingarr_retry_translation` takes the failed request ID as `target_id`.
 The server fixes both languages, checks the source fingerprint and creates
-an output exclusively through its loopback LibreTranslate worker. There is
-no paid fallback or retry through the ordinary queue. Inspect the output
-after an unknown outcome.
+a new output only if the destination is absent. Execution sends subtitle
+text to OpenAI using the model and API credential configured in Lingarr.
+The review identifies OpenAI and the absence of a per-job cost cap. A
+model change invalidates a pending plan. Account usage can be billed even
+if the write fails. Inspect the output before retrying an uncertain result.
+There is no automatic fallback to the ordinary queue.
+See the [Lingarr setup](../providers/lingarr/README.md).
 
 ## Flodni active checks
 
@@ -595,8 +599,9 @@ cannot reserve an upstream record against concurrent changes. Prefer
 provider-side conditional requests where the provider supports them.
 
 Keep unsupported operations advisory. Never grant infrastructure
-control, arbitrary command execution, user-selected routes or unbounded
-spending. Do not silently substitute a broader action when an API lacks
+control, arbitrary command execution or user-selected routes. Keep
+request quotas in place even for metered translation. Do not silently
+substitute a broader action when an API lacks
 a requested operation.
 
 Limit concurrency and request volume during planning and status checks.

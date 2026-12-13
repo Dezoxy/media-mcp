@@ -90,9 +90,9 @@ operations! {
     PlexStop, "plex_stop_session", "plex", "L3",
         "Interrupt the exact current Plex session. A viewer may need to resume manually.";
     Translate, "lingarr_start_translation", "lingarr", "L3",
-        "Translate one subtitle via the dedicated local backend. Create a new file without overwriting existing tracks.";
+        "Send one subtitle to OpenAI through Lingarr. API usage has no per-job cost cap. Existing outputs block this action.";
     Retry, "lingarr_retry_translation", "lingarr", "L3",
-        "Retry one failed or interrupted translation with the dedicated local backend. Existing outputs block this action.";
+        "Retry one failed or interrupted translation through OpenAI. Usage can be billed again without a per-job cost cap. Existing outputs block this action.";
     Warm, "flodni_retry_warmup", "flodni", "L3",
         "Retry warmup for one registered file. This can contact peers and consume cache space.";
     Evict, "flodni_evict_cache_item", "flodni", "L3",

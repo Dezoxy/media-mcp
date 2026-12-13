@@ -60,7 +60,7 @@ pub(super) fn summary(spec: Spec, scope: &[i64]) -> Result<Value> {
                 }) =>
         {
             Ok(json!({
-            "media_type":if *kind==1{"movie"}else{"episode"},"source_language":decode(*source)?,"target_language":decode(*target)?,"local_only":true,"overwrite":false
+            "media_type":if *kind==1{"movie"}else{"episode"},"source_language":decode(*source)?,"target_language":decode(*target)?,"provider":"openai","per_job_cost_cap":false,"overwrite":false
             }))
         }
         (Op::Warm | Op::Evict | Op::Repair, Some(1), [tmdb, file, index, replacement]) => Ok(
@@ -87,6 +87,18 @@ fn translation(spec: Spec) -> Result<(&'static str, Value)> {
     }
 }
 fn translation_plan(spec: Spec, v: &Value) -> Result<Prepared> {
+    if v["provider"] != "openai" {
+        return Err("unexpected translation provider");
+    }
+    let model = v["model"]
+        .as_str()
+        .filter(|name| {
+            (1..=128).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        })
+        .ok_or("invalid translation model")?;
     let kind = match v["mediaType"].as_str() {
         Some("Movie") => 1,
         Some("Episode") => 2,
@@ -103,7 +115,7 @@ fn translation_plan(spec: Spec, v: &Value) -> Result<Prepared> {
     summary(spec, &scope)?;
     Ok(Prepared {
         scope,
-        evidence: json!({"fingerprint":fingerprint(&v["fingerprint"])?}),
+        evidence: json!({"model":model,"fingerprint":fingerprint(&v["fingerprint"])?}),
     })
 }
 fn file_plan(spec: Spec, mut resolved: Prepared, input: Value, v: &Value) -> Result<Prepared> {
@@ -139,7 +151,7 @@ pub(super) async fn prepare(spec: Spec, engine: &Engine) -> Result<Prepared> {
             )
             .await?;
         if code != 200 {
-            return Err("local translation unavailable");
+            return Err("OpenAI translation unavailable");
         }
         return translation_plan(spec, &v);
     }
@@ -193,7 +205,7 @@ pub(super) async fn dispatch(spec: Spec, engine: &Engine, fresh: Prepared) -> Re
             && translation_plan(spec, &v)
                 .is_ok_and(|p| p.scope == fresh.scope && p.evidence == fresh.evidence)
         {
-            return Ok(Outcome::new(State::Verified, "local_translation_created"));
+            return Ok(Outcome::new(State::Verified, "openai_translation_created"));
         }
         return Ok(unknown);
     }
@@ -244,10 +256,14 @@ mod tests {
             target: 7,
             param: Some(2),
         };
-        let mut value = json!({"id":7,"mediaType":"Episode","fingerprint":"a".repeat(64),"sourceLanguage":"en","targetLanguage":"hu"});
+        let mut value = json!({"id":7,"provider":"openai","model":"test-model","mediaType":"Episode","fingerprint":"a".repeat(64),"sourceLanguage":"en","targetLanguage":"hu"});
         let p = translation_plan(spec, &value).unwrap();
         assert_eq!(summary(spec, &p.scope).unwrap()["target_language"], "hu");
         for (k, v) in [
+            ("provider", json!("other")),
+            ("model", json!(null)),
+            ("model", json!("")),
+            ("model", json!("test/model")),
             ("id", json!(6)),
             ("mediaType", json!("Movie")),
             ("targetLanguage", json!("en")),

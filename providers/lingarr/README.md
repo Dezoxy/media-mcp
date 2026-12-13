@@ -20,23 +20,21 @@ docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
   dotnet test Lingarr.Server.Tests/Lingarr.Server.Tests.csproj
 ```
 
-The guarded tests use a mocked HTTP provider and real temporary files on Linux.
+The guarded tests use mocked OpenAI responses and real temporary files on Linux.
 
 ## Setup
 
-1. Run a dedicated LibreTranslate service with the desired models installed,
-   no paid upstream and no API key requirement. Bind it to a literal loopback
-   address in Lingarr's Linux network namespace. A regular Compose sibling
-   cannot reach the same loopback interface without sharing that namespace.
-2. Set `GUARDED_LIBRETRANSLATE_URL` to the local HTTP origin, for example
-   `http://127.0.0.1:5000`. Set `GUARDED_TRANSLATION_SOURCE_LANGUAGE` and
+1. Set OpenAI as Lingarr's primary translation service and configure its usual
+   OpenAI API key and model. The selected model must support Chat Completions
+   with Structured Outputs.
+2. Set `GUARDED_TRANSLATION_SOURCE_LANGUAGE` and
    `GUARDED_TRANSLATION_TARGET_LANGUAGE` to two distinct lowercase codes,
    each two or three ASCII letters. Missing or invalid settings keep the
    endpoints disabled.
 3. Give media-mcp an authorized Lingarr `X-Api-Key`. On an isolated test title,
    verify a successful preview, execution, and rejection when the destination
    already exists. Verify support for hard links on the deployed media
-   filesystem and that the configured language pair is installed.
+   filesystem.
 
 ## Limits
 
@@ -46,9 +44,14 @@ The guarded tests use a mocked HTTP provider and real temporary files on Linux.
 - The source is `<video basename>.<source language>.srt` beside the indexed
   video. The video may be a symlink with a visible target. Subtitle and
   directory links are rejected. Only the subtitle is read.
-- The provider receives one batch per execution and has no fallback. The
-  request deadline is 70 seconds, including a 65-second provider limit.
+- Preview reports the OpenAI model without making a provider request.
+  Execution binds the selected instance, credential, model, languages, and
+  file scope to the preview. It sends subtitle text and language codes to
+  OpenAI in one billed request using the primary instance's credentials.
+- The model must fit the complete subtitle and translation in one request.
   The source is limited to 256 KiB and 2,500 cues, and the response to 1 MiB.
+  The 70-second request deadline includes up to 65 seconds for OpenAI.
+  Failed, incomplete, or invalid responses prevent publication.
 - Output uses an atomic create-only hard link beside the source. Keep that
   directory writable only by trusted local processes. The guard covers its
   own writes, and existing Lingarr workflows retain their original behavior.

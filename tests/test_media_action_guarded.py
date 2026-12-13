@@ -36,6 +36,7 @@ class MediaActionGuarded(ActionServer):
         self.file = stub(MOVIE_HASH, "movies", MOVIE_FILE, 1)
         self.file_preview_id = PREVIEW_ID
         self.trans_fingerprint = FINGERPRINT
+        self.model = "test-model"
         self.eligible = True
         self.flodni_override = None
         self.lingarr_override = None
@@ -100,6 +101,7 @@ class MediaActionGuarded(ActionServer):
         ):
             report = {
                 "id": expected["id"], "mediaType": "Episode",
+                "provider": "openai", "model": self.model,
                 "sourceLanguage": "en", "targetLanguage": "hu", "fingerprint": self.trans_fingerprint,
             }
             if req.path == f"{LINGARR}/{action}/preview" and data == expected:
@@ -165,7 +167,7 @@ class MediaActionGuarded(ActionServer):
                 ]
                 self.assert_posts(self.flodni, expected)
 
-    def test_exact_local_translation_start_and_retry(self):
+    def test_exact_openai_translation_start_and_retry(self):
         expected = []
         for operation, args, action, body in (
             (TRANSLATE, EPISODE, "start", {"id": 19, "mediaType": "Episode"}),
@@ -175,7 +177,7 @@ class MediaActionGuarded(ActionServer):
                 plan = self.plan(operation, args)
                 self.assertEqual(plan["review"]["scope"], {
                     "media_type": "episode", "source_language": "en", "target_language": "hu",
-                    "local_only": True, "overwrite": False,
+                    "provider": "openai", "per_job_cost_cap": False, "overwrite": False,
                 })
                 expected.append((f"{LINGARR}/{action}/preview", body))
                 self.assert_posts(self.lingarr, expected)
@@ -186,6 +188,14 @@ class MediaActionGuarded(ActionServer):
                     (f"{LINGARR}/{action}", {**body, "fingerprint": FINGERPRINT}),
                 ]
                 self.assert_posts(self.lingarr, expected)
+
+    def test_model_change_invalidates_review_even_if_fingerprint_is_reused(self):
+        plan = self.plan(TRANSLATE, EPISODE)
+        self.model = "changed-model"
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "stale")
+        self.assert_posts(self.lingarr, [
+            (f"{LINGARR}/start/preview", {"id": 19, "mediaType": "Episode"})
+        ] * 2)
 
     def test_changed_previews_and_ineligible_file_never_dispatch(self):
         warm = self.plan(WARM, MOVIE)
@@ -202,6 +212,17 @@ class MediaActionGuarded(ActionServer):
         self.trans_fingerprint = "f" * 64
         self.assertEqual(self.report(CONFIRM, retry)["state"], "stale")
         self.assert_posts(self.lingarr, [(f"{LINGARR}/retry/preview", {"id": 20})] * 2)
+
+    def test_different_model_in_completed_receipt_stays_unknown(self):
+        plan = self.plan(TRANSLATE, EPISODE)
+        self.lingarr_override = ProviderResponse(200, {
+            "id": 19, "mediaType": "Episode", "status": "completed",
+            "sourceLanguage": "en", "targetLanguage": "hu", "fingerprint": FINGERPRINT,
+            "provider": "openai", "model": "changed-model",
+        })
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "unknown")
+        self.report(CONFIRM, plan, denied=True)
+        self.assertEqual(sum(r.path == f"{LINGARR}/start" for r in self.lingarr.requests), 1)
 
     def test_incomplete_receipts_stay_unknown_without_replay_or_fallback(self):
         repair = self.plan(REPAIR, MOVIE)
