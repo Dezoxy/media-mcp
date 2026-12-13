@@ -12,8 +12,11 @@ read-only by default. See [README](README.md) and [the plan](docs/plan.md).
 - No arbitrary URL, file access or command tools. Do not fetch media for
   metadata diagnostics. Bound time, memory, concurrency and result sizes.
 - Isolate optional actions in an owner-only process. Require fresh local
-  approval for each exact action. Never approve over MCP or retry uncertain
-  submissions automatically. Keep advisory operations ineligible to execute.
+  approval for each exact action by default. Allow same-call confirmation only
+  in opt-in ChatGPT mode with the exact pending review and app-specific
+  **Always ask**. Restrict its actions route to the trusted integration.
+  Never retry uncertain submissions automatically. Keep advisory operations
+  ineligible to execute.
 - Ask the owner before changing auth, adding writes or deploying. Use a
   branch off main and a PR. Merge and release need separate approval.
 

@@ -233,8 +233,12 @@ impl Op {
         let attr = Tool::new(
             self.name(),
             format!(
-                "Plan only. {} Requires separate local approval and execution.",
-                self.impact()
+                "Plan only. {} {}",
+                self.impact(),
+                match server.approval {
+                    super::Approval::Local => "Requires separate local approval and execution.",
+                    super::Approval::ChatGpt => "Review in ChatGPT before action_confirm_execute.",
+                }
             ),
             schema,
         )
@@ -245,7 +249,7 @@ impl Op {
                 .idempotent(false)
                 .open_world(true),
         );
-        server.operations.push(json!({"name":self.name(),"risk":self.risk(),"impact":self.impact(),"executable":true,"requires_local_approval":true}));
+        server.operations.push(json!({"name":self.name(),"risk":self.risk(),"impact":self.impact(),"executable":true,"requires_local_approval":server.approval == super::Approval::Local}));
         server
             .tool_router
             .add_route(ToolRoute::<Actions>::new_dyn(attr, move |call| {

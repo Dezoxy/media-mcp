@@ -8,8 +8,10 @@ Neither mode stores a database or requests media bytes.
 For owner actions, run a separate process with
 [`--actions`](docs/actions.md#running-the-isolated-listener). Its own
 configuration controls the enabled actions and advisory tools. Provider
-changes require [local approval](docs/actions.md#plans-and-local-approval)
-for each exact plan. Diagnostic modes have no action tools.
+changes require a separate confirmation for each exact plan. Choose
+[ChatGPT confirmation](docs/actions.md#chatgpt-confirmation) on a trusted
+owner connection or keep [local approval](docs/actions.md#plans-and-local-approval)
+as the default. Diagnostic modes have no action tools.
 Read the [actions readiness checklist](docs/action-readiness.md) before
 enabling the owner listener. It starts with an empty operation allowlist.
 The [operation catalogue](docs/actions.md#operation-catalogue) explains

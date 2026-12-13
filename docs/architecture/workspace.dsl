@@ -1,4 +1,4 @@
-workspace "Media MCP" "Read-only diagnostics and optional, locally approved media actions." {
+workspace "Media MCP" "Read-only diagnostics and optional, owner-approved media actions." {
     !identifiers hierarchical
 
     configuration {
@@ -17,13 +17,13 @@ workspace "Media MCP" "Read-only diagnostics and optional, locally approved medi
         owner = person "Media operator" "Investigates the state of a self-hosted media library."
         client = softwareSystem "MCP client" "Sends tool requests on behalf of the operator." "External"
         portal = softwareSystem "MCP portal" "Optional OAuth gateway controlling operator access." "External"
-        actionOwner = person "Media owner" "Requests action plans and grants exact plans locally." "Target"
+        actionOwner = person "Media owner" "Reviews and authorizes exact provider action plans." "Target"
         actionPortal = softwareSystem "Owner-only action portal" "Restricts remote action tools to the media owner." "External,Target"
         connector = softwareSystem "Local action connector" "Forwards requests to the loopback actions listener." "External,Target"
         readiness = softwareSystem "Local readiness reporter" "Checks playback, storage and maintenance for the owner. Required for gated actions." "External,Target"
         media = softwareSystem "Media MCP" "Provides media tools through a Rust MCP server." {
-            actions = container "Actions instance" "Plans, rechecks and executes approved provider actions." "Media MCP Rust binary, loopback HTTP" "Target"
-            approval = container "Owner approval CLI" "Grants approval for the exact plan selected by the owner." "Media MCP Rust binary, local CLI" "Target"
+            actions = container "Actions instance" "Plans and executes provider actions with local approval or opt-in ChatGPT confirmation." "Media MCP Rust binary, loopback HTTP" "Target"
+            approval = container "Owner approval CLI" "Grants exact plans in local mode and resolves uncertain outcomes." "Media MCP Rust binary, local CLI" "Target"
             journal = container "Private action journal" "Stores plans, approvals, execution claims and outcomes." "SQLite" "Target,Database"
         }
         providers = softwareSystem "Optional upstream services" "Expose media and monitoring APIs. Some media APIs support approved actions." "External"
@@ -36,13 +36,13 @@ workspace "Media MCP" "Read-only diagnostics and optional, locally approved medi
         media -> providers "Reads library, playback, automation and monitoring metadata" "Allowlisted HTTP GET with service credentials where required"
         media -> flodni "Reads health, session, library and torrent metadata" "HTTP with a scoped read token"
 
-        actionOwner -> client "Requests plans and execution for approved plans" "Client interface" "Target"
+        actionOwner -> client "Reviews exact plans and requests execution" "Client interface" "Target"
         client -> actionPortal "Calls owner-only action tools" "OAuth over HTTPS" "Target"
         actionPortal -> connector "Forwards owner requests" "Authenticated portal route" "Target"
-        connector -> media.actions "Requests plans and execution" "MCP over Streamable HTTP with a separate bearer" "Target"
-        actionOwner -> media.approval "Approves an exact plan locally" "CLI" "Target"
+        connector -> media.actions "Requests plans and execution, with exact review in ChatGPT mode" "MCP over Streamable HTTP with a separate bearer" "Target"
+        actionOwner -> media.approval "Grants an exact plan in local mode" "CLI" "Target"
         media.approval -> media.journal "Reads plans and grants approvals" "Local SQLite" "Target"
-        media.actions -> media.journal "Records plans and claims approved executions" "Local SQLite" "Target"
+        media.actions -> media.journal "Stores exact plans and claims each execution once" "Local SQLite" "Target"
         readiness -> media.actions "Supplies fresh readiness evidence" "Private local JSON file" "Target"
         media.actions -> flodni "Probes or checks trackers" "Allowlisted HTTP" "Target,Flodni action API"
         media.actions -> providers "Submits approved operations" "Allowlisted HTTP" "Target"

@@ -579,3 +579,34 @@ fn scrape_start_time_is_immutable_across_restart_and_polling() {
         .unwrap();
     assert_eq!(final_record.job_started_at, Some(NOW));
 }
+
+#[test]
+fn chat_confirmation_rolls_back_when_busy_and_expires_without_a_grant() {
+    let (_tmp, _dir, server, _) = fixture();
+    let first = server
+        .propose(spec(1), BINDING, &[8, 1, 3, 1], NOW)
+        .unwrap();
+    let second = server
+        .propose(spec(2), BINDING, &[8, 1, 4, 1], NOW)
+        .unwrap();
+    server
+        .claim_reviewed(&first.id, NOW, Some(&first.review().unwrap()))
+        .unwrap();
+    let review = second.review().unwrap();
+    assert_eq!(
+        server
+            .claim_reviewed(&second.id, NOW, Some(&review))
+            .unwrap_err(),
+        "action dispatch is at capacity"
+    );
+    assert_eq!(server.get(&second.id, NOW).unwrap().state, State::Pending);
+    assert!(
+        server
+            .claim_reviewed(&second.id, NOW + PLAN_TTL, Some(&review))
+            .is_err()
+    );
+    assert_eq!(
+        server.get(&second.id, NOW + PLAN_TTL).unwrap().state,
+        State::Expired
+    );
+}

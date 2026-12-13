@@ -10,6 +10,12 @@ Use the [actions guide](actions.md) for individual tool contracts and the
 A passing pull request establishes software checks. Live operations need a
 separate owner decision and evidence for the intended environment.
 
+For [ChatGPT confirmation](actions.md#chatgpt-confirmation), restrict the
+owner route to the trusted app and set **Always ask**. Rehearse a declined
+execution and check that no provider write occurred. Confirm a fresh plan
+once, verify the result and confirm replay fails. Stop if the client omits
+the prompt or hides the review. The local image test below covers CLI mode.
+
 ## What the repository checks
 
 | Concern | Evidence |
@@ -90,7 +96,7 @@ Never automate the owner prompt for a real instance.
    A successful check alone cannot prevent races after submission.
 5. **Authorize one trial.** Only after separate owner authorization,
    enable one named operation with a disposable target. Read the numeric
-   identity and side effects locally before approving. Verify provider
+   identity and side effects in the chosen approval channel. Verify provider
    results and downstream evidence. Expand the allowlist only after
    checking each operation independently.
 

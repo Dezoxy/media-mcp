@@ -31,12 +31,15 @@ limits across HTTP calls and accepts no browser origins.
 An optional actions instance uses the same Rust
 binary as diagnostics. A dedicated owner-only portal route and local
 connector reach its separate loopback HTTP listener with a dedicated bearer
-credential. MCP clients request plans and ask the actions instance to
-execute approved plans. Approval is available only through the local owner
-CLI, which grants the exact plan in the private SQLite journal shared
-with the actions instance.
+credential. With the default local mode, MCP clients request plans and
+execute plans granted by the local owner CLI in the private SQLite journal.
+In the opt-in ChatGPT mode, the trusted ChatGPT app prompts with **Always ask**.
+The actions instance matches the exact review against the pending plan
+and claims it in the same execution request. See
+[ADR 0027](../decisions/0027-chatgpt-action-confirmation.md) for the risks
+of delegating confirmation to ChatGPT.
 
-The actions instance claims the approved plan and rechecks policy, provider
+The actions instance claims the plan once and rechecks policy, provider
 origin and preconditions before dispatching an allowlisted action to a
 media provider, including Flodni. A separate local reporter supplies
 fresh readiness evidence for disruptive operations. If the evidence is

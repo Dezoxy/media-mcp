@@ -294,16 +294,31 @@ impl Journal {
     }
 
     pub(super) fn claim(&self, id: &str, now: i64) -> Result<Record> {
+        self.claim_reviewed(id, now, None)
+    }
+
+    pub(super) fn claim_reviewed(
+        &self,
+        id: &str,
+        now: i64,
+        review: Option<&super::Review>,
+    ) -> Result<Record> {
         self.require_role(true)?;
         validate_lookup(id, now)?;
         let record = self.transaction(|tx| {
             expire(tx, Some(id), now)?;
             let record = get_record(tx, id)?;
-            match record.state {
-                State::Approved => {}
-                State::Expired => return Ok(record),
+            // Compare and consume inside one transaction. A quota failure or
+            // concurrent claim must never leave a reusable chat approval.
+            let record = match (record.state, review) {
+                (State::Approved, None) => record,
+                (State::Expired, _) => return Ok(record),
+                (State::Pending, Some(expected)) if &record.review()? == expected => {
+                    transition(tx, record, State::Approved, None, "chat_confirmed", now)?
+                }
+                (_, Some(_)) => return Err("review does not match a pending plan"),
                 _ => return Err("action plan is not approved"),
-            }
+            };
             let busy: bool = db(tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM plans WHERE state = 'dispatching')",
                 [],

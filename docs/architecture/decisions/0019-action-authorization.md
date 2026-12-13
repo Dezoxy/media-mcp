@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Accepted
+Superseded by [ADR 0027](0027-chatgpt-action-confirmation.md)
 
 ## Context
 

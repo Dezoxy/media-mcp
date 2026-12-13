@@ -10,6 +10,9 @@ pub(super) fn review(id: &str, resolve: bool) -> Result<()> {
         return Err("local review requires an interactive terminal");
     }
     let (base, settings, _) = super::load()?;
+    if !resolve && settings.approval != super::Approval::Local {
+        return Err("local approval disabled for this policy");
+    }
     let dir = base.join(
         settings
             .state_dir

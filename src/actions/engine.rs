@@ -32,6 +32,7 @@ pub(super) fn now() -> Result<i64> {
 }
 
 pub(super) struct Engine {
+    approval: super::Approval,
     providers: BTreeMap<String, Provider>,
     allowed: Vec<Op>,
     journal: Arc<Journal>,
@@ -42,6 +43,17 @@ pub(super) struct Engine {
 }
 
 impl Record {
+    pub(super) fn review(&self) -> Result<super::Review> {
+        Ok(super::Review {
+            operation: self.spec.op.name().into(),
+            target_id: self.spec.target,
+            scope: self.spec.summary(&self.scope)?,
+            risk: self.spec.op.risk().into(),
+            impact: self.spec.op.impact().into(),
+            expires_at: self.expires,
+        })
+    }
+
     pub fn describe(&self) -> Result<Value> {
         Ok(json!({
             "plan_id":self.id,"state":self.state,"operation":self.spec.op.name(),
@@ -99,6 +111,7 @@ impl Engine {
         let journal = Arc::new(Journal::open(&state, true)?);
         journal.maintain(now()?)?;
         let instance = Arc::new(Self {
+            approval: settings.approval,
             providers,
             readiness_file: settings.readiness_file.map(|p| base.join(p)),
             allowed,
@@ -188,9 +201,18 @@ impl Engine {
             .await
             .map_err(|_| "planning timed out")??;
         let binding = self.binding(spec, &prepared)?;
-        self.db(move |db, t| db.propose(spec, &binding, &prepared.scope, t))
-            .await?
-            .describe()
+        let record = self
+            .db(move |db, t| db.propose(spec, &binding, &prepared.scope, t))
+            .await?;
+        self.describe(&record)
+    }
+
+    fn describe(&self, record: &Record) -> Result<Value> {
+        let mut result = record.describe()?;
+        if self.approval == super::Approval::ChatGpt && record.state == State::Pending {
+            result["review"] = json!(record.review()?);
+        }
+        Ok(result)
     }
 
     async fn load(&self, id: String) -> Result<Record> {
@@ -207,11 +229,16 @@ impl Engine {
     }
 
     pub async fn follow_up(&self, id: String) -> Result<Value> {
-        super::followup::describe(&self.load(id).await?)
+        let record = self.load(id).await?;
+        let mut report = super::followup::describe(&record)?;
+        if self.approval == super::Approval::ChatGpt && record.state == State::Pending {
+            report["owner_step"] = json!("chatgpt_review");
+        }
+        Ok(report)
     }
 
     pub async fn status(&self, id: String) -> Result<Value> {
-        self.load(id).await?.describe()
+        self.describe(&self.load(id).await?)
     }
 
     async fn finish(&self, record: Record, outcome: Outcome) -> Result<Value> {
@@ -260,12 +287,19 @@ impl Engine {
         Ok(prepared)
     }
 
-    pub async fn execute(&self, id: String) -> Result<Value> {
-        let approved = self.load(id.clone()).await?;
-        if approved.state != State::Approved {
-            return Err("action requires fresh local approval");
-        }
-        let record = self.db(move |db, t| db.claim(&id, t)).await?;
+    pub async fn execute(&self, id: String, review: Option<super::Review>) -> Result<Value> {
+        let plan = self.load(id.clone()).await?;
+        let record = match (self.approval, review) {
+            (super::Approval::Local, None) if plan.state == State::Approved => {
+                self.db(move |db, t| db.claim(&id, t)).await?
+            }
+            (super::Approval::Local, _) => return Err("action requires fresh local approval"),
+            (super::Approval::ChatGpt, Some(review)) => {
+                self.db(move |db, t| db.claim_reviewed(&id, t, Some(&review)))
+                    .await?
+            }
+            _ => return Err("missing chat review"),
+        };
         let fresh = timeout(record.spec.op.preparation_timeout(), self.recheck(&record)).await;
         let result = match fresh {
             Ok(Ok(prepared))
@@ -286,7 +320,7 @@ impl Engine {
         let read_back = record.spec.op.read_back() && result.state == State::Accepted;
         let saved = self.finish(record, result).await?;
         // Persist the provider acknowledgment before an independent read.
-        if read_back && let Ok(observed) = self.verify(approved.id).await {
+        if read_back && let Ok(observed) = self.verify(plan.id).await {
             return Ok(observed);
         }
         Ok(saved)

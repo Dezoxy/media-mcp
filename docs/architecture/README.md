@@ -2,14 +2,14 @@
 
 The model describes the server and optional portal. See the [overview](overview/01-overview.md)
 for scope. The [threat model](security/threat-model.md) covers the actions
-service and its local approval boundary.
+service and the trust boundaries of its approval modes.
 
 ## View register
 
 | Key | Audience | Question | Scope and selection | Update trigger | Visual verification |
 |---|---|---|---|---|---|
 | SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and upstream integrations. Deployment is omitted. | An integration or relationship changes | Reviewed in Structurizr Local |
-| OwnerActionsTarget | Owner, operator, engineer | How does the owner grant and run an exact provider action? | Owner portal and connector, actions instance, local approval CLI, SQLite journal, local readiness reporter and provider APIs. Diagnostics and deployment placement omitted. | Action access, approval, readiness, journal or provider boundary changes | Reviewed in Structurizr Local |
+| OwnerActionsTarget | Owner, operator, engineer | How does the owner grant and run an exact provider action? | Owner portal and connector, actions instance, default local approval CLI, optional ChatGPT confirmation, SQLite journal, local readiness reporter and provider APIs. Diagnostics and deployment placement omitted. | Action access, approval, readiness, journal or provider boundary changes | Reviewed in the pinned Structurizr renderer |
 
 ## Decisions
 
@@ -43,3 +43,4 @@ implemented action coverage and remaining deployment work see the
 - [0024. Independent readiness evidence](decisions/0024-readiness-evidence.md)
 - [0025. Separate Seerr requester and management roles](decisions/0025-seerr-requesters.md)
 - [0026. Limits on subtitle operations](decisions/0026-subtitle-effects.md)
+- [0027. Exact-plan confirmation through trusted ChatGPT](decisions/0027-chatgpt-action-confirmation.md)
