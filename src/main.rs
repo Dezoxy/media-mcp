@@ -14,6 +14,11 @@ use serde_json::{Value, json};
 use std::{env, process::ExitCode, sync::Arc};
 use tokio::sync::Semaphore;
 
+const APP_VERSION: &str = match option_env!("APP_VERSION") {
+    Some(version) => version,
+    None => "dev",
+};
+
 #[derive(Clone)]
 struct Media {
     upstream: Flodni,
@@ -24,9 +29,8 @@ struct Media {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Media {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
-            Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
-        )
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(env!("CARGO_PKG_NAME"), APP_VERSION))
     }
 }
 
@@ -83,7 +87,11 @@ async fn serve() -> Result<(), &'static str> {
     let http = match (args.next(), args.next()) {
         (None, None) => false,
         (Some(mode), None) if mode == "--http" => true,
-        _ => return Err("usage: media-mcp [--http]"),
+        (Some(mode), None) if mode == "--version" => {
+            println!("{APP_VERSION}");
+            return Ok(());
+        }
+        _ => return Err("usage: media-mcp [--http|--version]"),
     };
     let url = env::var("FLODNI_URL").map_err(|_| "set FLODNI_URL")?;
     let token =

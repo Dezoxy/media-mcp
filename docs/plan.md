@@ -13,6 +13,7 @@ product changes in separate commits.
 | S000 | Establish the public repository base | The shared checks pass and main contains the harness | — |
 | S001 | Add the read-only Flodni tools | An MCP client can exercise the tools against a test upstream | S000 |
 | S002 | Add authenticated HTTP | The HTTP and stdio tests pass against a synthetic upstream | S001 |
+| S003 | Container and release automation | CI checks images and validates calendar tags | S002 |
 
 ### Follow-up backlog
 
@@ -32,7 +33,7 @@ Deployment routing and credential provisioning remain separate work.
 
 ### Where the project stands
 
-Four read-only tools support stdio and authenticated Streamable HTTP.
+Four tools support stdio and HTTP. Approved tags trigger image publication.
 
 <!-- plan-progress: begin (written by "make plan-progress", never by hand) -->
 
@@ -43,6 +44,7 @@ Four read-only tools support stdio and authenticated Streamable HTTP.
 | 2026-12-13 | S000 | Establish the public repository base | [S000.md](plan/steps/S000-S019/S000.md) |
 | 2026-12-13 | S001 | Add the read-only Flodni tools | [S001.md](plan/steps/S000-S019/S001.md) |
 | 2026-12-13 | S002 | Add authenticated HTTP | [S002.md](plan/steps/S000-S019/S002.md) |
+| 2026-12-13 | S003 | Container and release automation | [S003.md](plan/steps/S000-S019/S003.md) |
 
 ### In flight
 

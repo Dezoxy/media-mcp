@@ -3,15 +3,20 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
+env:
+  IMAGE: ghcr.io/dezoxy/media-mcp
 permissions:
+  actions: read
   contents: read
 jobs:
-  rust:
-    runs-on: ubuntu-26.04
+  test:
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
@@ -23,3 +28,183 @@ jobs:
         run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_stdio.py
       - name: Exercise MCP over HTTP with a synthetic upstream
         run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_http.py
+      - run: python3 -m unittest discover -s tests -p test_release.py
+      - name: Validate release tag and source checks
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          python3 scripts/release.py "$GITHUB_REF_NAME" "$GITHUB_SHA" > "$RUNNER_TEMP/notes"
+          for workflow in rust.yml docs.yml; do
+            gh run list -R "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$GITHUB_SHA" \
+              --branch main --event push --limit 1 --json conclusion | jq -e '.[0].conclusion == "success"'
+          done
+
+  image:
+    if: github.ref_type != 'tag'
+    strategy:
+      matrix: &platforms
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - &buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - run: docker buildx build --load --build-arg APP_VERSION=v2026.12.0 -t media-mcp:ci .
+      - run: python3 scripts/smoke-image.py media-mcp:ci v2026.12.0
+      - &scan
+        name: Block fixable critical vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: media-mcp:ci
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  rust:
+    if: always() && github.ref_type != 'tag'
+    needs: [test, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          TEST: ${{ needs.test.result }}
+          IMAGES: ${{ needs.image.result }}
+        run: test "$TEST" = success && test "$IMAGES" = success
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'Dezoxy/media-mcp'
+    needs: test
+    strategy:
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - *checkout
+      - *buildx
+      - &login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          build-args: APP_VERSION=${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          no-cache: true
+      - name: Check the exact release image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker pull "$IMAGE@$DIGEST"
+          docker tag "$IMAGE@$DIGEST" media-mcp:ci
+          python3 scripts/smoke-image.py media-mcp:ci "$GITHUB_REF_NAME"
+          echo "$DIGEST" > "$ARCH.digest"
+      - *scan
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: "*.digest"
+          if-no-files-found: error
+          retention-days: 7
+
+  index:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+    steps:
+      - *buildx
+      - *login
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: digest-*
+          merge-multiple: true
+      - name: Assemble both native manifests
+        id: index
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            grep -Ex 'sha256:[0-9a-f]{64}' "$arch.digest"
+          done
+          docker buildx imagetools create -t "$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --metadata-file result.json \
+            "$IMAGE@$(cat amd64.digest)" "$IMAGE@$(cat arm64.digest)"
+          digest=$(jq -er '."containerimage.descriptor".digest' result.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -e \
+            '[.manifests[].platform | select(.os=="linux") | .architecture] | sort == ["amd64","arm64"]'
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Verify provenance before assigning the calendar tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$IMAGE@$DIGEST" -R "$GITHUB_REPOSITORY" --bundle-from-oci \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/rust.yml"
+          ref="$IMAGE:$GITHUB_REF_NAME"
+          if existing=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$ref" 2>error.log); then
+            test "$existing" = "$DIGEST"
+          else
+            grep -Ei 'manifest unknown|not found' error.log
+            docker buildx imagetools create --prefer-index=false -t "$ref" -t "$IMAGE:sha-$GITHUB_SHA" "$IMAGE@$DIGEST"
+          fi
+          test "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$ref")" = "$DIGEST"
+
+  release:
+    needs: index
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ needs.index.outputs.digest }}
+        run: |
+          python3 scripts/release.py "$GITHUB_REF_NAME" "$GITHUB_SHA" > notes.md
+          printf '\n## Image\n\n%s@%s\n' "$IMAGE" "$DIGEST" >> notes.md
+          if gh release view "$GITHUB_REF_NAME" --json body --jq .body > existing.md; then
+            grep -Fx "$IMAGE@$DIGEST" existing.md
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Media MCP $GITHUB_REF_NAME" --notes-file notes.md
+          fi

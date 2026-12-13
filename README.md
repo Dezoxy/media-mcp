@@ -93,3 +93,35 @@ and [upstream license](.claude/UPSTREAM-LICENSE).
 
 Media MCP uses the [MIT license](LICENSE). Vendored agent tooling retains
 its [upstream copyright and license](.claude/UPSTREAM-LICENSE).
+
+## Container
+
+Build and exercise an isolated local image with Docker and Python 3.
+
+```sh
+docker build --build-arg APP_VERSION=dev -t media-mcp:local .
+python3 scripts/smoke-image.py media-mcp:local dev
+```
+
+For stdio use the following command after supplying the Flodni settings
+in your environment. Keep stdin open without allocating a terminal.
+
+```sh
+docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e FLODNI_URL -e FLODNI_TOKEN media-mcp:local
+```
+
+The container runs as UID and GID 65532. Choose a Flodni origin reachable
+from its network namespace. The HTTP listener still binds only to loopback.
+Publishing a Docker port alone will not make it reachable from a portal.
+Use a trusted connector sharing its network namespace for HTTP.
+
+## Releases
+
+A release uses `vYYYY.M.N`, with the month unpadded and an independent
+counter starting at zero each month. The git tag, image version,
+`--version` and MCP handshake agree. Untagged builds default to `dev`.
+Cargo package metadata is internal and the crate is unpublished.
+
+See [release instructions](docs/releases.md) and the [calendar version
+decision](docs/architecture/decisions/0003-calendar-releases.md).
