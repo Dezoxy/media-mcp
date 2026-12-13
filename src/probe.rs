@@ -78,13 +78,34 @@ struct Check<'a> {
     authenticated: Option<bool>,
     details: Value,
 }
-impl Check<'_> {
+impl<'a> Check<'a> {
+    fn new(client: &'a Client, endpoint: &'a Endpoint) -> Self {
+        Self {
+            client,
+            endpoint,
+            reachable: false,
+            authenticated: None,
+            details: json!({}),
+        }
+    }
+
     async fn get(&mut self, path: &str) -> Result<Value> {
+        self.fetch(path, &[]).await
+    }
+
+    async fn fetch(&mut self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
         let e = self.endpoint;
-        let mut request = self
-            .client
-            .get(format!("{}{path}", e.url.trim_end_matches('/')))
-            .header("Accept", "application/json");
+        // The integration chooses the route. User-supplied values are encoded
+        // separately and never used to resolve an origin or relative URL.
+        if !path.starts_with('/') {
+            return Err("invalid_route");
+        }
+        let mut url = reqwest::Url::parse(&format!("{}{path}", e.url.trim_end_matches('/')))
+            .map_err(|_| "invalid_route")?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        let mut request = self.client.get(url).header("Accept", "application/json");
         if let (Some(key), Some(token)) = (credential(&e.name), &e.token) {
             let mut value = if key == "Authorization" {
                 HeaderValue::from_str(&format!("Bearer {token}"))
@@ -112,6 +133,8 @@ impl Check<'_> {
                 return Err("unauthorized");
             }
             403 => return Err("forbidden"),
+            404 => return Err("not_found"),
+            429 => return Err("rate_limited"),
             _ => return Err("http_error"),
         }
         let mut body = Vec::new();
@@ -125,6 +148,28 @@ impl Check<'_> {
             b"OK" | b"ok" | b"Healthy" | b"Alloy is ready." => Ok(json!("ok")),
             _ => serde_json::from_slice(&body).map_err(|_| INVALID),
         }
+    }
+
+    async fn report(mut self, view: View) -> Value {
+        let diagnostics = matches!(view, View::Diagnostics);
+        let result = timeout(Duration::from_secs(5), self.inspect(diagnostics))
+            .await
+            .unwrap_or(Err("timeout"));
+        let mut row = json!({
+            "name": self.endpoint.name,
+            "status": result.as_ref().err().copied().unwrap_or("ok")
+        });
+        if !matches!(view, View::Status) {
+            row["version"] = json!(result.ok().flatten());
+        }
+        if matches!(view, View::Connectivity | View::Diagnostics) {
+            row["reachable"] = json!(self.reachable);
+            row["authenticated"] = json!(self.authenticated);
+        }
+        if diagnostics {
+            row["details"] = self.details;
+        }
+        row
     }
 
     async fn inspect(&mut self, diagnostics: bool) -> Result<Option<String>> {
@@ -264,11 +309,52 @@ impl Registry {
         })
     }
 
+    // A compromised upstream could reflect a credential into a display field.
+    // Redact before rmcp creates both the text and structured representations.
+    pub fn redact_credentials(&self, data: &mut Value) {
+        match data {
+            Value::String(value) => {
+                if self
+                    .endpoints
+                    .iter()
+                    .filter_map(|e| e.token.as_deref())
+                    .any(|token| value.contains(token))
+                {
+                    *data = Value::Null;
+                }
+            }
+            Value::Array(rows) => rows.iter_mut().for_each(|v| self.redact_credentials(v)),
+            Value::Object(fields) => fields.values_mut().for_each(|v| self.redact_credentials(v)),
+            _ => {}
+        }
+    }
+
+    pub fn enabled(&self, name: &str) -> bool {
+        self.endpoints.iter().any(|e| e.name == name)
+    }
+
+    pub async fn read(
+        &self,
+        name: &'static str,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<Value> {
+        let endpoint = self
+            .endpoints
+            .iter()
+            .find(|e| e.name == name)
+            .ok_or("disabled")?;
+        let mut check = Check::new(&self.client, endpoint);
+        timeout(Duration::from_secs(5), check.fetch(path, query))
+            .await
+            .map_err(|_| "timeout")?
+    }
+
     pub fn inventory(&self, capabilities: bool) -> Value {
         let services: Vec<_> = SERVICES
             .iter()
             .map(|&name| {
-                let enabled = self.endpoints.iter().any(|e| e.name == name);
+                let enabled = self.enabled(name);
                 let mut row = json!({"name":name,"enabled":enabled});
                 if capabilities {
                     row["credential_header"] = json!(credential(name));
@@ -286,20 +372,10 @@ impl Registry {
         for index in 0..self.endpoints.len() {
             let endpoints = self.endpoints.clone();
             let client = self.client.clone();
-            tasks.spawn(async move{
-let endpoint=&endpoints[index];
-let mut check=Check{client:&client,endpoint,reachable:false,authenticated:None,details:json!({})};
-let diagnostics=matches!(view,View::Diagnostics);
-let result=timeout(Duration::from_secs(5),check.inspect(diagnostics)).await.unwrap_or(Err("timeout"));
-let mut row=json!({"name":endpoint.name,"status":result.as_ref().err().copied().unwrap_or("ok")});
-if !matches!(view,View::Status){row["version"]=json!(result.ok().flatten());}
-if matches!(view,View::Connectivity|View::Diagnostics){
-row["reachable"]=json!(check.reachable);
-row["authenticated"]=json!(check.authenticated);
-}
-if diagnostics{row["details"]=check.details}
-(index,row)
-});
+            tasks.spawn(async move {
+                let check = Check::new(&client, &endpoints[index]);
+                (index, check.report(view).await)
+            });
         }
         let mut services = vec![Value::Null; self.endpoints.len()];
         while let Some(result) = tasks.join_next().await {

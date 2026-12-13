@@ -15,6 +15,7 @@ product changes in separate commits.
 | S002 | Add authenticated HTTP | The HTTP and stdio tests pass against a synthetic upstream | S001 |
 | S003 | Container and release automation | CI checks images and validates calendar tags | S002 |
 | S004 | Configurable read-only integrations | An MCP client can inspect configured endpoints with synthetic API fixtures | S003 |
+| S005 | Plex and Tautulli playback diagnostics | Trusted clients can inspect playback and bounded history without exposing private paths | S004 |
 
 ### Follow-up backlog
 
@@ -34,8 +35,8 @@ Deployment routing and credential provisioning remain separate work.
 
 ### Where the project stands
 
-Read-only media status tools and Flodni-specific diagnostics support stdio
-and HTTP. Approved tags trigger image publication.
+Read-only media status, Flodni and playback diagnostics support stdio and
+HTTP. Approved tags trigger image publication.
 
 <!-- plan-progress: begin (written by "make plan-progress", never by hand) -->
 
@@ -48,6 +49,7 @@ and HTTP. Approved tags trigger image publication.
 | 2026-12-13 | S002 | Add authenticated HTTP | [S002.md](plan/steps/S000-S019/S002.md) |
 | 2026-12-13 | S003 | Container and release automation | [S003.md](plan/steps/S000-S019/S003.md) |
 | 2026-12-13 | S004 | Configurable read-only integrations | [S004.md](plan/steps/S000-S019/S004.md) |
+| 2026-12-13 | S005 | Plex and Tautulli playback diagnostics | [S005.md](plan/steps/S000-S019/S005.md) |
 
 ### In flight
 

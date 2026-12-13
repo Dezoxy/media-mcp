@@ -6,7 +6,9 @@ can enable Flodni and other upstream services independently and supplies
 service-specific credentials. Fixed routes, response limits and deadlines
 bound requests. The integration list and capability tools work without
 contacting upstream services. Tools return summaries and do not read
-media files or maintain a database.
+media files or maintain a database. Playback tools can return selected
+titles, media identifiers and viewer labels to trusted operators. Clients
+must treat all labels as untrusted data.
 
 ![](embed:SystemContext)
 
