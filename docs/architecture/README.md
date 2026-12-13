@@ -46,3 +46,4 @@ implemented action coverage and remaining deployment work see the
 - [0027. Exact-plan confirmation through trusted ChatGPT](decisions/0027-chatgpt-action-confirmation.md)
 - [0028. Select higher-risk operations individually](decisions/0028-explicit-high-risk-operations.md)
 - [0029. Use Lingarr's configured OpenAI model for subtitle translation](decisions/0029-lingarr-openai.md)
+- [0030. Use the native Wizarr invitation API](decisions/0030-native-wizarr.md)

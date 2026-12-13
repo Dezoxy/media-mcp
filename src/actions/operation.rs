@@ -74,9 +74,9 @@ operations! {
     ScrapeEpisode, "flodni_scrape_episode", "flodni", "L2",
         "Contact trackers for one Sonarr episode torrent. Health evidence can affect every episode in a pack.";
     WizCreate, "wizarr_create_invitation", "wizarr", "L3",
-        "Grant access to one selected Plex library. One redemption within 24 hours. Library access can outlast the invitation. The owner receives the link once.";
+        "Request one Plex library for a single-use native Wizarr link valid for 24 hours. Saved scope may be unverified. Wizarr can grant all enabled libraries if selection is lost. Access can outlast the link.";
     WizRevoke, "wizarr_revoke_invitation", "wizarr", "L3",
-        "Revoke one unused guarded invitation. Existing users and redeemed access remain unchanged.";
+        "Delete a pending native Wizarr invitation. Redemption may race deletion. This does not revoke access already granted.";
     Download, "bazarr_download_subtitles", "bazarr", "L3",
         "Download one candidate from a previous approved search. Consume provider quota and create one new subtitle without overwriting.";
     Delete, "media_delete_item", "recovery", "L3",
@@ -261,6 +261,9 @@ impl Op {
                     | Self::ProbeEpisode
             ) {
                 85
+            } else if self == Self::WizCreate {
+                // One write and three readbacks, each with a five-second timeout.
+                22
             } else {
                 15
             },
@@ -526,9 +529,8 @@ impl Op {
 impl Spec {
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
-            (Op::Download | Op::WizCreate | Op::WizRevoke | Op::Delete | Op::Replace, _) => {
-                super::restricted::summary(self, scope)
-            }
+            (Op::WizCreate | Op::WizRevoke, _) => super::wizarr::summary(self, scope),
+            (Op::Download | Op::Delete | Op::Replace, _) => super::restricted::summary(self, scope),
             (Op::PlexScan, [section]) if self.param.is_none() => Ok(
                 json!({"section_id":section,"rating_key":self.target,"parent_directory_only":true}),
             ),
@@ -661,7 +663,8 @@ impl Spec {
             Op::Warm | Op::Evict | Op::Repair | Op::Translate | Op::Retry => {
                 super::guarded::prepare(self, engine).await
             }
-            Op::Download | Op::WizCreate | Op::WizRevoke | Op::Delete | Op::Replace => {
+            Op::WizCreate | Op::WizRevoke => super::wizarr::prepare(self, engine).await,
+            Op::Download | Op::Delete | Op::Replace => {
                 super::restricted::prepare(self, engine).await
             }
             Op::PlexRefresh => super::plex::prepare(self, engine).await,
@@ -695,7 +698,8 @@ impl Spec {
             Op::Warm | Op::Evict | Op::Repair | Op::Translate | Op::Retry => {
                 super::guarded::dispatch(self, engine, fresh).await
             }
-            Op::Download | Op::WizCreate | Op::WizRevoke | Op::Delete | Op::Replace => {
+            Op::WizCreate | Op::WizRevoke => super::wizarr::dispatch(self, engine, fresh).await,
+            Op::Download | Op::Delete | Op::Replace => {
                 super::restricted::dispatch(self, engine, fresh).await
             }
             Op::PlexRefresh => super::plex::dispatch(self, engine, fresh).await,

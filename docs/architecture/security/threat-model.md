@@ -17,7 +17,10 @@ A private loopback recovery helper alone sees the operator manifest,
 recovery mount, Arr credentials and scoped library paths. Enforce exclusive
 writer access and preserve claims after any failure. A successful Wizarr
 creation returns a one-time link in the owner chat. Protect chat history
-and disable URL logging in the redemption path.
+and disable URL logging in the redemption path. Native Wizarr also lists
+the link. The saved library scope is unverified. Redemption can fall back
+to all enabled libraries or race revocation. See
+[ADR 30](../decisions/0030-native-wizarr.md).
 No production environment is assumed.
 
 ### Threats and mitigations

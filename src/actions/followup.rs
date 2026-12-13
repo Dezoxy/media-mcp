@@ -150,7 +150,7 @@ fn limits(op: Op) -> &'static str {
             "Tracker data cannot establish readability. A missing health entry can reflect sampling."
         }
         WizCreate | WizRevoke => {
-            "Aggregate status cannot verify one guarded invitation. Check actual Plex access independently. Never recreate a lost link."
+            "Aggregate status cannot verify one native invitation. Check actual Plex access independently. Never recreate a lost link."
         }
         Download => "Inspect the new subtitle track independently.",
         Delete | Replace => {

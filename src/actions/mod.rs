@@ -18,6 +18,7 @@ mod readiness;
 mod restricted;
 mod seerr;
 mod subtitles;
+mod wizarr;
 
 use engine::Engine;
 use operation::{Op, Spec};

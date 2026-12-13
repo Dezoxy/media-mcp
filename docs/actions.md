@@ -93,8 +93,8 @@ conditions. Do not enable an operation until its requirements are met.
 | Operation | Exact input | Effect |
 |---|---|---|
 | `bazarr_download_subtitles` | `target_id`, `media_type` of movie or episode, `candidate_id` | One create-only SRT from the previous approved search. Use the ID in `delivery.candidates` within five minutes. |
-| `wizarr_create_invitation` | Wizarr server `target_id` and `library_id` | One Plex library, one use, 24 hours to redeem. Access may continue after redemption. No elevated privileges. |
-| `wizarr_revoke_invitation` | Invitation `target_id` | Only an unused guarded invitation. Cannot revoke an existing membership. |
+| `wizarr_create_invitation` | Wizarr server `target_id` and `library_id` | Request one Plex library, one use and 24 hours to redeem. Saved scope unverified. Access may continue after redemption. |
+| `wizarr_revoke_invitation` | Invitation `target_id` | Check for a pending single-use invitation. Deletion can race redemption and does not revoke a Plex share. |
 | `media_delete_item` | Enrollment `target_id` and explicit boolean `remove_record` | Quarantine one enrolled link. Optional removal of the exact Radarr movie record only. |
 | `media_replace_release` | Enrollment `target_id` and `release_id` | Exchange the enrolled link for the preverified local release. The original link remains recoverable. |
 
@@ -103,8 +103,12 @@ creation also set `invitation_origin` to the bare HTTPS public join origin.
 The original dispatch returns `delivery.invitation_url` once. The ID in
 `job_id` can select an unused invite for revocation. The chat can retain
 the link. The journal and status tools cannot recover it. Never request
-another link automatically after a timeout. Guarded invitations require the
-Wizarr migration and are hidden from legacy listing and deletion routes.
+another link automatically after a timeout. Native Wizarr lists the link.
+Media MCP checks the selected server and library before and after creation.
+The API cannot prove the saved library association. The response reports
+`saved_library_scope: unverified`. Wizarr can grant all enabled libraries
+if no selection resolves. See the
+[native API notes](../providers/wizarr/README.md).
 
 Use `[providers.recovery]` with `url = "http://127.0.0.1:8097"` and its own
 `api_key_file`. A verified filesystem change does not establish that Arr

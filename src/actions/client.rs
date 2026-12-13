@@ -85,7 +85,7 @@ impl Provider {
                 Some(origin.trim_end_matches('/').to_owned())
             }
             (false, None) => None,
-            _ => return Err("configure HTTPS invitation origin only for guarded creation"),
+            _ => return Err("configure HTTPS invitation origin only for invitation creation"),
         };
         if service == "recovery"
             && reqwest::Url::parse(&config.url)

@@ -2,7 +2,7 @@
 //! unguarded provider endpoints, even if a patch is missing.
 use super::{
     Op, Result, Spec,
-    engine::{Engine, now},
+    engine::Engine,
     journal::{Record, State},
     operation::{Outcome, Prepared},
 };
@@ -18,11 +18,6 @@ fn id(v: &Value) -> Result<i64> {
 fn request(spec: Spec) -> Result<(&'static str, Value)> {
     let key = spec.target;
     match (spec.op, spec.param) {
-        (Op::WizCreate, Some(lib)) if lib > 0 => Ok((
-            "/api/guarded-invitations/create",
-            json!({"server_id":key,"library_id":lib}),
-        )),
-        (Op::WizRevoke, None) => Ok(("/api/guarded-invitations/revoke", json!({"id":key}))),
         (Op::Delete, Some(flag @ (0 | 1))) => {
             Ok(("/v1/delete", json!({"id":key,"remove_record":flag==1})))
         }
@@ -47,16 +42,6 @@ fn request(spec: Spec) -> Result<(&'static str, Value)> {
 pub(super) fn summary(spec: Spec, scope: &[i64]) -> Result<Value> {
     let (_, input) = request(spec)?;
     match (spec.op, scope) {
-        (Op::WizCreate, [server, library])
-            if input["server_id"] == *server && input["library_id"] == *library =>
-        {
-            Ok(
-                json!({"server_id":server,"library_id":library,"single_use":true,"redemption_hours":24,"admin":false}),
-            )
-        }
-        (Op::WizRevoke, [server, library]) => Ok(
-            json!({"invitation_id":spec.target,"server_id":server,"library_id":library,"unused_only":true}),
-        ),
         (Op::Download, [language, forced, hi])
             if matches!(forced, 0 | 1) && matches!(hi, 0 | 1) =>
         {
@@ -86,12 +71,6 @@ fn validate(spec: Spec, v: &Value) -> Result<Prepared> {
     input[token] = json!(super::guarded::fingerprint(&v[token])?);
     let mut evidence = json!({"input":input});
     let scope = match spec.op {
-        Op::WizCreate | Op::WizRevoke => {
-            if spec.op == Op::WizRevoke && v["id"] != spec.target {
-                return Err("invitation changed");
-            }
-            vec![id(&v["server_id"])?, id(&v["library_id"])?]
-        }
         Op::Download => {
             if v["id"] != spec.target || v["candidateId"] != input["candidateid"] {
                 return Err("candidate changed");
@@ -174,52 +153,12 @@ pub(super) async fn prepare(spec: Spec, engine: &Engine) -> Result<Prepared> {
     validate(spec, &v)
 }
 
-fn invite(v: &Value, input: &Value, origin: &str, t: i64) -> Result<Outcome> {
-    let created = v["created"]
-        .as_i64()
-        .filter(|n| n.abs_diff(t) <= 60)
-        .ok_or("invalid creation time")?;
-    let code = v["url"]
-        .as_str()
-        .and_then(|u| u.strip_prefix("/j/"))
-        .filter(|s| {
-            s.len() == 10
-                && s.bytes()
-                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-        })
-        .ok_or("invalid invitation")?;
-    if v["unlimited"] != false
-        || v["expires"] != created + 86400
-        || v["server_id"] != input["server_id"]
-        || v["library_id"] != input["library_id"]
-    {
-        return Err("unexpected invitation scope");
-    }
-    let mut outcome = Outcome::new(State::Verified, "guarded_invitation_created");
-    outcome.job = Some(id(&v["id"])?);
-    outcome.delivery =
-        Some(json!({"invitation_url":format!("{origin}/j/{code}"),"expires_at":v["expires"]}));
-    Ok(outcome)
-}
-
 pub(super) async fn dispatch(spec: Spec, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
     let provider = engine.provider(spec.op.provider())?;
     let (path, _) = request(spec)?;
     let input = &fresh.evidence["input"];
     let (code, v) = provider.send(Method::POST, path, &[], Some(input)).await?;
     let result = match (spec.op, code) {
-        (Op::WizCreate, 201) => invite(
-            &v,
-            input,
-            provider
-                .invitation_origin
-                .as_deref()
-                .ok_or("missing invitation origin")?,
-            now()?,
-        )?,
-        (Op::WizRevoke, 200) if v["id"] == spec.target && v["revoked"] == true => {
-            Outcome::new(State::Verified, "unused_invitation_revoked")
-        }
         (Op::Download | Op::Delete | Op::Replace, 200)
             if v["status"] == "completed"
                 && validate(spec, &v)

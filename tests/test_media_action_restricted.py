@@ -1,5 +1,7 @@
 """Exercise the five conditional provider operations and one-time delivery."""
 
+from datetime import datetime, timedelta, timezone
+
 import json
 import subprocess
 import time
@@ -15,14 +17,15 @@ REPLACE = "media_replace_release"
 CONFIRM = "action_confirm_execute"
 OPERATIONS = [CREATE, REVOKE, DOWNLOAD, DELETE, REPLACE]
 
-INVITATIONS = "/api/guarded-invitations"
+INVITATIONS = "/api/invitations"
+WIZARR_INVENTORY = [("GET", "/api/servers", {}), ("GET", "/api/libraries", {})]
 MOVIES = "/api/providers/movies/guarded"
 EPISODES = "/api/providers/episodes/guarded"
 INVITATION_ORIGIN = "https://synthetic-invite.example.test"
 INVITATION_CODE = "AB12CD34EF"
 INVITATION_URL = f"{INVITATION_ORIGIN}/j/{INVITATION_CODE}"
 PROVIDER_KEYS = {
-    "wizarr": "synthetic-guarded-wizarr-key",
+    "wizarr": "synthetic-wizarr-key",
     "bazarr": "synthetic-guarded-bazarr-key",
     "recovery": "synthetic-guarded-recovery-key",
 }
@@ -32,9 +35,17 @@ FINGERPRINT = "ef" * 32
 PRIVATE = "/synthetic-private/recovered-item.mkv"
 
 CREATE_SELECTION = {"target_id": 12, "library_id": 34}
-CREATE_BODY = {"server_id": 12, "library_id": 34}
+CREATE_BODY = {
+    "server_ids": [12],
+    "library_ids": [34],
+    "expires_in_days": 1,
+    "unlimited": False,
+    "allow_downloads": False,
+    "allow_live_tv": False,
+    "allow_mobile_uploads": False,
+}
 REVOKE_SELECTION = {"target_id": 56}
-REVOKE_BODY = {"id": 56}
+REVOKE_PATH = f"{INVITATIONS}/56"
 DELETE_SELECTION = {"target_id": 42, "remove_record": True}
 REPLACE_SELECTION = {"target_id": 42, "release_id": 8}
 
@@ -46,6 +57,18 @@ class MediaActionRestricted(ActionServer):
         self.offline_verified = True
         self.metadata_verified = True
         self.override = {}
+        self.wizarr_server = {
+            "id": 12, "name": "Synthetic Plex", "server_type": "plex", "verified": True,
+            "server_url": "https://synthetic-private-plex.example.test",
+        }
+        self.wizarr_library = {
+            "id": 34, "name": "Synthetic Library", "external_id": "567", "server_id": 12,
+            "server_name": self.wizarr_server["name"], "enabled": True,
+        }
+        self.wizarr_invitation = None
+        self.wizarr_create_response = None
+        self.wizarr_missing_readback = False
+        self.wizarr_drift_after_create = False
         self.providers = {}
         self.settings = {}
         for name, key in PROVIDER_KEYS.items():
@@ -74,28 +97,12 @@ class MediaActionRestricted(ActionServer):
             return ProviderResponse(401, {"message": PRIVATE})
         if service == "bazarr":
             return self.respond_bazarr(request)
+        if service == "wizarr":
+            return self.respond_wizarr(request)
         if request.method != "POST" or request.query:
             return ProviderResponse(404, {"message": PRIVATE})
         data = request.json()
         path = request.path
-        if service == "wizarr":
-            for action, expected in (("create", CREATE_BODY), ("revoke", REVOKE_BODY)):
-                route = f"{INVITATIONS}/{action}"
-                if path == f"{route}/preview" and data == expected:
-                    return ProviderResponse(200, {
-                        **CREATE_BODY, **expected, "revision": self.revision,
-                        "url": f"/j/{INVITATION_CODE}", "message": PRIVATE,
-                    })
-                if path == route and data == {**expected, "revision": self.revision}:
-                    created = int(time.time())
-                    return self.override.get(route) or (
-                        ProviderResponse(201, {
-                            **CREATE_BODY, "id": 56, "created": created, "expires": created + 86400,
-                            "unlimited": False, "url": f"/j/{INVITATION_CODE}", "message": PRIVATE,
-                        }) if action == "create" else ProviderResponse(200, {
-                            "id": 56, "revoked": True, "url": f"/j/{INVITATION_CODE}",
-                        })
-                    )
         if service == "recovery":
             for route, expected in (
                 ("/v1/delete", {"id": 42, "remove_record": True}),
@@ -115,6 +122,51 @@ class MediaActionRestricted(ActionServer):
                     return self.override.get(route) or ProviderResponse(200, {
                         **evidence, "status": "completed",
                     })
+        return ProviderResponse(404, {"message": PRIVATE})
+
+    def respond_wizarr(self, request):
+        if request.query:
+            return ProviderResponse(404, {"message": PRIVATE})
+
+        if request.method == "GET" and not request.body:
+            resources = {
+                "/api/servers": ("servers", [self.wizarr_server]),
+                "/api/libraries": ("libraries", [self.wizarr_library]),
+                INVITATIONS: ("invitations", (
+                    [self.wizarr_invitation]
+                    if self.wizarr_invitation and not self.wizarr_missing_readback else []
+                )),
+            }
+            if request.path in resources:
+                name, rows = resources[request.path]
+                return ProviderResponse(200, {"count": len(rows), name: rows})
+
+        if request.method == "POST" and request.path == INVITATIONS and request.json() == CREATE_BODY:
+            created = datetime.now(timezone.utc).replace(tzinfo=None)
+            invitation = {
+                "id": 56,
+                "code": INVITATION_CODE,
+                "url": f"/j/{INVITATION_CODE}",
+                "expires": (created + timedelta(days=1)).isoformat(),
+                "duration": "unlimited",
+                "unlimited": False,
+                "server_names": [self.wizarr_server["name"]],
+            }
+            self.wizarr_invitation = {
+                **invitation,
+                "created": created.isoformat(),
+                "status": "pending",
+                "used_at": None,
+                "used_by": None,
+                "specific_libraries": [],
+            }
+            if self.wizarr_drift_after_create:
+                self.wizarr_library["external_id"] = "568"
+            return self.wizarr_create_response or ProviderResponse(201, {"invitation": invitation})
+
+        if request.method == "DELETE" and request.path == REVOKE_PATH and not request.body:
+            self.wizarr_invitation = None
+            return ProviderResponse(200, {})
         return ProviderResponse(404, {"message": PRIVATE})
 
     def respond_bazarr(self, request):
@@ -141,6 +193,7 @@ class MediaActionRestricted(ActionServer):
     def assert_private(self, wire, *, delivered=False):
         for marker in (
             ACTION_TOKEN, *PROVIDER_KEYS.values(), REVISION, CHANGED_REVISION, FINGERPRINT, PRIVATE,
+            self.wizarr_server["server_url"],
             *(provider.url for provider in self.providers.values()),
         ):
             self.assertNotIn(marker, wire)
@@ -176,13 +229,14 @@ class MediaActionRestricted(ActionServer):
         self.start(self.actions_config())
         create = self.plan(CREATE, CREATE_SELECTION)
         self.assertEqual(create["review"]["scope"], {
-            **CREATE_BODY, "single_use": True, "redemption_hours": 24, "admin": False,
+            "server_id": 12, "library_id": 34, "single_use": True, "redemption_hours": 24,
+            "admin": False, "saved_library_scope": "unverified",
         })
-        create_path = f"{INVITATIONS}/create"
-        self.assert_requests("wizarr", [("POST", f"{create_path}/preview", CREATE_BODY)])
+        self.assert_requests("wizarr", WIZARR_INVENTORY)
         confirmed = self.report(CONFIRM, create, delivered=True)
         self.assertEqual(confirmed["state"], "verified")
         self.assertEqual(confirmed["delivery"]["invitation_url"], INVITATION_URL)
+        self.assertEqual(confirmed["delivery"]["saved_library_scope"], "unverified")
         self.assertLessEqual(abs(confirmed["delivery"]["expires_at"] - int(time.time()) - 86400), 5)
         for tool in ("action_status", "action_verify", "action_follow_up"):
             response = self.report(tool, {"plan_id": create["plan_id"]})
@@ -195,18 +249,18 @@ class MediaActionRestricted(ActionServer):
         self.report(CONFIRM, create, denied=True)
         revoke = self.plan(REVOKE, REVOKE_SELECTION)
         self.assertEqual(revoke["review"]["scope"], {
-            **CREATE_BODY, "invitation_id": 56, "unused_only": True,
+            "invitation_id": 56, "unused_only": True,
         })
         self.assertEqual(self.report(CONFIRM, revoke)["state"], "verified")
         self.report(CONFIRM, revoke, denied=True)
-        revoke_path = f"{INVITATIONS}/revoke"
-        self.assert_requests("wizarr", [
-            ("POST", f"{create_path}/preview", CREATE_BODY),
-            ("POST", f"{create_path}/preview", CREATE_BODY),
-            ("POST", create_path, {**CREATE_BODY, "revision": REVISION}),
-            ("POST", f"{revoke_path}/preview", REVOKE_BODY),
-            ("POST", f"{revoke_path}/preview", REVOKE_BODY),
-            ("POST", revoke_path, {**REVOKE_BODY, "revision": REVISION}),
+        self.assert_requests("wizarr", WIZARR_INVENTORY * 2 + [
+            ("POST", INVITATIONS, CREATE_BODY),
+            ("GET", INVITATIONS, {}),
+        ] + WIZARR_INVENTORY + [
+            ("GET", INVITATIONS, {}),
+            ("GET", INVITATIONS, {}),
+            ("DELETE", REVOKE_PATH, {}),
+            ("GET", INVITATIONS, {}),
         ])
         self.assert_journal_private()
 
@@ -283,20 +337,79 @@ class MediaActionRestricted(ActionServer):
     def test_invalid_invitation_receipt_never_delivers_or_retries(self):
         self.start(self.actions_config())
         plan = self.plan(CREATE, CREATE_SELECTION)
-        path = f"{INVITATIONS}/create"
-        created = int(time.time())
-        self.override[path] = ProviderResponse(201, {
-            **CREATE_BODY, "id": 56, "created": created, "expires": created + 86400,
-            "unlimited": False, "url": f"https://unexpected.example.test/j/{INVITATION_CODE}",
-        })
+        expires = (datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)).isoformat()
+        self.wizarr_create_response = ProviderResponse(201, {"invitation": {
+            "id": 56, "code": INVITATION_CODE, "expires": expires, "duration": "unlimited",
+            "unlimited": False, "server_names": [self.wizarr_server["name"]],
+            "url": f"https://unexpected.example.test/j/{INVITATION_CODE}",
+        }})
         self.assertEqual(self.report(CONFIRM, plan)["state"], "unknown")
         self.assertEqual(self.report("action_verify", {"plan_id": plan["plan_id"]})["state"], "unknown")
         self.report(CONFIRM, plan, denied=True)
-        self.assert_requests("wizarr", [
-            ("POST", f"{path}/preview", CREATE_BODY),
-            ("POST", f"{path}/preview", CREATE_BODY),
-            ("POST", path, {**CREATE_BODY, "revision": REVISION}),
+        self.assert_requests("wizarr", WIZARR_INVENTORY * 2 + [("POST", INVITATIONS, CREATE_BODY)])
+        self.assert_journal_private()
+
+    def test_stale_wizarr_server_identity_prevents_creation(self):
+        self.start(self.actions_config())
+        plan = self.plan(CREATE, CREATE_SELECTION)
+        self.wizarr_server["server_url"] += "/changed"
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "stale")
+        self.report(CONFIRM, plan, denied=True)
+        self.assert_requests("wizarr", WIZARR_INVENTORY * 2)
+
+    def test_stale_wizarr_library_identity_prevents_creation(self):
+        self.start(self.actions_config())
+        plan = self.plan(CREATE, CREATE_SELECTION)
+        self.wizarr_library["external_id"] = "568"
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "stale")
+        self.report(CONFIRM, plan, denied=True)
+        self.assert_requests("wizarr", WIZARR_INVENTORY * 2)
+
+    def test_post_create_library_drift_withholds_delivery(self):
+        self.start(self.actions_config())
+        plan = self.plan(CREATE, CREATE_SELECTION)
+        self.wizarr_drift_after_create = True
+        confirmed = self.report(CONFIRM, plan)
+        self.assertEqual(confirmed["state"], "unknown")
+        self.assertNotIn("delivery", confirmed)
+        self.report(CONFIRM, plan, denied=True)
+        self.assert_requests("wizarr", WIZARR_INVENTORY * 2 + [
+            ("POST", INVITATIONS, CREATE_BODY),
+            ("GET", INVITATIONS, {}),
+        ] + WIZARR_INVENTORY)
+        self.assert_journal_private()
+
+    def test_missing_invitation_readback_withholds_delivery_and_prevents_replay(self):
+        self.start(self.actions_config())
+        plan = self.plan(CREATE, CREATE_SELECTION)
+        self.wizarr_missing_readback = True
+        confirmed = self.report(CONFIRM, plan)
+        self.assertEqual(confirmed["state"], "unknown")
+        self.assertNotIn("delivery", confirmed)
+        self.report(CONFIRM, plan, denied=True)
+        self.assert_requests("wizarr", WIZARR_INVENTORY * 2 + [
+            ("POST", INVITATIONS, CREATE_BODY),
+            ("GET", INVITATIONS, {}),
         ])
+        self.assert_journal_private()
+
+    def test_invitation_used_after_preview_cannot_be_revoked(self):
+        self.start(self.actions_config())
+        create = self.plan(CREATE, CREATE_SELECTION)
+        self.assertEqual(self.report(CONFIRM, create, delivered=True)["state"], "verified")
+        revoke = self.plan(REVOKE, REVOKE_SELECTION)
+        self.wizarr_invitation.update(
+            status="used",
+            used_at=self.wizarr_invitation["created"],
+            used_by="synthetic-user",
+        )
+        self.assertEqual(self.report(CONFIRM, revoke)["state"], "stale")
+        self.report(CONFIRM, revoke, denied=True)
+        self.report(REVOKE, REVOKE_SELECTION, denied=True)
+        self.assert_requests("wizarr", WIZARR_INVENTORY * 2 + [
+            ("POST", INVITATIONS, CREATE_BODY),
+            ("GET", INVITATIONS, {}),
+        ] + WIZARR_INVENTORY + [("GET", INVITATIONS, {})] * 3)
         self.assert_journal_private()
 
     def test_invitation_origin_requires_bare_https(self):
