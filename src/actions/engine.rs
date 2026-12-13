@@ -202,6 +202,10 @@ impl Engine {
         Ok(record)
     }
 
+    pub async fn follow_up(&self, id: String) -> Result<Value> {
+        super::followup::describe(&self.load(id).await?)
+    }
+
     pub async fn status(&self, id: String) -> Result<Value> {
         self.load(id).await?.describe()
     }
