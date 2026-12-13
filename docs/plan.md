@@ -21,6 +21,7 @@ product changes in separate commits.
 | S008 | Subtitle diagnostics | Operators can inspect specific subtitle variants and a filtered page of wanted items | S007 |
 | S009 | Requests and collections | Operators can distinguish request approval from availability and inspect collection run signals | S008 |
 | S010 | Monitoring diagnostics | Operators can inspect aggregate alerts and fixed media and log queries without retrieving labels or logs | S009 |
+| S011 | Trace a movie or episode | An operator can correlate request, library, import and playback evidence by ID with per-source gaps | S010 |
 
 ### Follow-up backlog
 
@@ -40,8 +41,10 @@ Deployment routing and credential provisioning remain separate work.
 
 ### Where the project stands
 
-Read-only media status, Flodni and playback diagnostics support stdio and
-HTTP. Approved tags trigger image publication.
+Read-only diagnostics cover playback, libraries, imports, requests,
+subtitles and monitoring over stdio and HTTP. Movie and episode traces
+combine evidence from configured services. Publication requires a
+separately approved release tag.
 
 <!-- plan-progress: begin (written by "make plan-progress", never by hand) -->
 
@@ -60,6 +63,7 @@ HTTP. Approved tags trigger image publication.
 | 2026-12-13 | S008 | Subtitle diagnostics | [S008.md](plan/steps/S000-S019/S008.md) |
 | 2026-12-13 | S009 | Requests and collections | [S009.md](plan/steps/S000-S019/S009.md) |
 | 2026-12-13 | S010 | Monitoring diagnostics | [S010.md](plan/steps/S000-S019/S010.md) |
+| 2026-12-13 | S011 | Trace a movie or episode | [S011.md](plan/steps/S000-S019/S011.md) |
 
 ### In flight
 

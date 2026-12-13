@@ -76,7 +76,10 @@ pub async fn item(registry: &Registry, kind: Kind, id: NonZeroU32) -> Result<Val
         "title": label(&row["title"]),
     });
     match kind {
-        Kind::Movies => result["radarr_id"] = json!(id),
+        Kind::Movies => {
+            result["radarr_id"] = json!(id);
+            result["imdb_number"] = json!(crate::safe::imdb_number(&row["imdbId"]));
+        }
         Kind::Episodes => {
             result["sonarr_series_id"] = json!(media_id(&row["sonarrSeriesId"]));
             result["sonarr_episode_id"] = json!(id);
@@ -96,6 +99,29 @@ pub async fn item(registry: &Registry, kind: Kind, id: NonZeroU32) -> Result<Val
         });
     }
     Ok(result)
+}
+
+// Two Sonarr instances can assign the same local IDs to unrelated shows.
+pub async fn verify_series(registry: &Registry, series_id: u64, tvdb_id: u32) -> Result<()> {
+    let response = registry
+        .read(
+            "bazarr",
+            "/api/series",
+            &[("seriesid[]", &series_id.to_string()), ("length", "1")],
+        )
+        .await?;
+    let [show] = response["data"].as_array().ok_or(INVALID)?.as_slice() else {
+        return Err("unverified");
+    };
+    if response.get("total").is_some_and(|n| number(n) != Some(1)) {
+        return Err("unverified");
+    }
+    let local = number(&show["sonarrSeriesId"]).ok_or("unverified")?;
+    let global = media_id(&show["tvdbId"]).ok_or("unverified")?;
+    if local != series_id || global != tvdb_id {
+        return Err("identity_conflict");
+    }
+    Ok(())
 }
 
 fn variant(subtitle: &Value) -> Option<Value> {

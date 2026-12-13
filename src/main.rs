@@ -6,6 +6,7 @@ mod config;
 mod downloads;
 mod flodni;
 mod http;
+mod imports;
 mod metrics;
 mod monitoring;
 mod playback;
@@ -14,6 +15,7 @@ mod requests;
 mod safe;
 mod subtitles;
 mod tools;
+mod trace;
 
 use flodni::Flodni;
 use rmcp::{
@@ -204,13 +206,18 @@ async fn serve() -> Result<(), &'static str> {
         + Media::monitoring_tools();
     // Only shared media tools and explicitly enabled providers are callable.
     for tool in tool_router.list_all() {
-        let enabled = tool.name.starts_with("media_")
-            || (tool.name == "kometa_status"
-                && (registry.enabled("prometheus") || registry.enabled("loki")))
-            || registry.endpoints.iter().any(|e| {
-                let prefix = e.name.replace('-', "_") + "_";
-                tool.name.starts_with(&prefix)
-            });
+        let enabled = match tool.name.as_ref() {
+            "media_trace_movie" => registry.enabled("radarr"),
+            "media_trace_episode" => registry.enabled("sonarr"),
+            "kometa_status" => registry.enabled("prometheus") || registry.enabled("loki"),
+            name => {
+                name.starts_with("media_")
+                    || registry.endpoints.iter().any(|e| {
+                        let prefix = e.name.replace('-', "_") + "_";
+                        name.starts_with(&prefix)
+                    })
+            }
+        };
         if !enabled {
             tool_router.remove_route(&tool.name);
         }

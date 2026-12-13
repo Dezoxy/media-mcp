@@ -21,6 +21,7 @@ pub async fn seerr_requests(
     registry: &Registry,
     page: NonZeroU16,
     pending_only: bool,
+    season_filter: Option<u16>,
 ) -> Result<Value> {
     let skip = (usize::from(page.get()) - 1) * PAGE_SIZE;
     let filter = if pending_only { "pending" } else { "all" };
@@ -36,7 +37,7 @@ pub async fn seerr_requests(
             ],
         )
         .await?;
-    summarize_requests(&response, page, pending_only)
+    summarize_requests(&response, page, pending_only, season_filter)
 }
 
 fn summarize_count(response: &Value) -> Result<Value> {
@@ -54,7 +55,12 @@ fn summarize_count(response: &Value) -> Result<Value> {
     }))
 }
 
-fn summarize_requests(response: &Value, page: NonZeroU16, pending_only: bool) -> Result<Value> {
+fn summarize_requests(
+    response: &Value,
+    page: NonZeroU16,
+    pending_only: bool,
+    season_filter: Option<u16>,
+) -> Result<Value> {
     let page_info = &response["pageInfo"];
     let total = number(&page_info["results"]).ok_or(INVALID)?;
     let rows = response["results"].as_array().ok_or(INVALID)?;
@@ -73,7 +79,7 @@ fn summarize_requests(response: &Value, page: NonZeroU16, pending_only: bool) ->
     let items = rows
         .iter()
         .take(PAGE_SIZE)
-        .map(|row| request_item(row, pending_only))
+        .map(|row| request_item(row, pending_only, season_filter))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "page": page, "total": total, "has_more": total > page * page_size,
@@ -81,7 +87,7 @@ fn summarize_requests(response: &Value, page: NonZeroU16, pending_only: bool) ->
     }))
 }
 
-fn request_item(row: &Value, pending_only: bool) -> Result<Value> {
+fn request_item(row: &Value, pending_only: bool, season_filter: Option<u16>) -> Result<Value> {
     let request_id = positive_id(&row["id"]).ok_or(INVALID)?;
     let status = request_status(&row["status"]);
     if pending_only && status != Some("pending") {
@@ -103,8 +109,12 @@ fn request_item(row: &Value, pending_only: bool) -> Result<Value> {
         Value::Null => &[],
         _ => return Err(INVALID),
     };
-    let season_rows: Vec<_> = seasons
+    // Trace an arbitrary season, including one beyond the display limit.
+    let included = seasons
         .iter()
+        .filter(|s| season_filter.is_none_or(|n| number(&s["seasonNumber"]) == Some(n.into())));
+    let season_count = included.clone().count();
+    let season_rows: Vec<_> = included
         .take(SEASON_LIMIT)
         .map(|season| {
             json!({
@@ -127,7 +137,7 @@ fn request_item(row: &Value, pending_only: bool) -> Result<Value> {
         "created_at": utc_date(&row["createdAt"]),
         "updated_at": utc_date(&row["updatedAt"]),
         "seasons_total": seasons.len(),
-        "seasons_truncated": seasons.len() > SEASON_LIMIT,
+        "seasons_truncated": season_count > season_rows.len(),
         "seasons": season_rows,
     }))
 }
@@ -194,7 +204,7 @@ mod tests {
             "modifiedBy":{"displayName":"private-display-name"},"profileName":"private-profile",
             "notes":"private-notes","seasons":[{"seasonNumber":0,"status":2,"path":"/secret/season"}],
         });
-        let report = request_item(&item, false).unwrap();
+        let report = request_item(&item, false, None).unwrap();
         assert_eq!(report["request_id"], 42);
         assert_eq!(report["request_status"], "approved");
         assert_eq!(report["media_type"], "tv");
@@ -209,7 +219,7 @@ mod tests {
         assert_eq!(report["created_at"], "2026-03-26T14:00:00.001Z");
         assert!(!report.to_string().contains("private"));
         assert!(!report.to_string().contains("/secret"));
-        assert_eq!(request_item(&item, true), Err(INVALID));
+        assert_eq!(request_item(&item, true, None), Err(INVALID));
     }
 
     #[test]
@@ -218,7 +228,7 @@ mod tests {
         let rows = vec![json!({"id":9,"status":1,"seasons":season_rows}); PAGE_SIZE + 1];
         let response = json!({"pageInfo":{"page":2,"pageSize":10,"results":30},"results":rows});
         let page = NonZeroU16::new(2).unwrap();
-        let report = summarize_requests(&response, page, true).unwrap();
+        let report = summarize_requests(&response, page, true, None).unwrap();
         assert_eq!(report["items"].as_array().unwrap().len(), PAGE_SIZE);
         assert_eq!(report["pending_only"], true);
         assert_eq!(report["total"], 30);
@@ -230,7 +240,7 @@ mod tests {
             SEASON_LIMIT
         );
         assert_eq!(
-            summarize_requests(&response, NonZeroU16::MIN, false),
+            summarize_requests(&response, NonZeroU16::MIN, false, None),
             Err(INVALID)
         );
     }
@@ -241,7 +251,7 @@ mod tests {
             "id":7,"status":5,"media":{"mediaType":"movie","status":6,"status4k":7},
             "updatedAt":"secret-date",
         });
-        let report = request_item(&item, false).unwrap();
+        let report = request_item(&item, false, None).unwrap();
         assert_eq!(report["media_type"], "movie");
         assert_eq!(report["request_status"], "completed");
         assert_eq!(report["availability_standard"], "blocklisted");
