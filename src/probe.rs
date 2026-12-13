@@ -45,6 +45,10 @@ fn credential(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+pub fn optional_key(name: &str) -> bool {
+    matches!(name, "lingarr" | "wizarr")
+}
+
 pub fn needs_token(name: &str) -> bool {
     credential(name).is_some()
 }
@@ -111,7 +115,15 @@ impl<'a> Check<'a> {
             url.query_pairs_mut().extend_pairs(query);
         }
         let mut request = self.client.get(url).header("Accept", "application/json");
-        if let (Some(key), Some(token)) = (credential(&e.name), &e.token) {
+        // Never attach an optional API key to the public health/version probes.
+        let header = match (e.name.as_str(), path) {
+            ("wizarr", "/api/status") | ("lingarr", "/api/TranslationRequest/requests") => {
+                Some("X-Api-Key")
+            }
+            _ => credential(&e.name),
+        };
+        if let Some(key) = header {
+            let token = e.token.as_deref().ok_or("invalid_credential")?;
             let mut value = if key == "Authorization" {
                 HeaderValue::from_str(&format!("Bearer {token}"))
             } else {
@@ -134,7 +146,7 @@ impl<'a> Check<'a> {
             // A stale nCore List feed returns its normal summary with 503.
             503 if e.name == "ncore-list" && path == "/health" => self.degraded = true,
             401 => {
-                if e.token.is_some() && self.authenticated.is_none() {
+                if header.is_some() && self.authenticated.is_none() {
                     self.authenticated = Some(false)
                 }
                 return Err("unauthorized");
@@ -399,6 +411,9 @@ impl Registry {
                 if capabilities {
                     row["credential_header"] = json!(credential(name));
                     row["check"] = json!(path(name));
+                    if optional_key(name) {
+                        row["optional_tool_header"] = json!("X-Api-Key");
+                    }
                 }
                 row
             })

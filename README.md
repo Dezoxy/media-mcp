@@ -62,7 +62,14 @@ services with no TOML entry.
 
 Flodni and Grafana use bearer credentials, Plex uses its token header, and
 Sonarr, Radarr, Prowlarr, Bazarr, Seerr and Tautulli use API key headers.
-Other probes use unauthenticated service endpoints.
+The public Lingarr version and Wizarr health probes never send a key.
+To enable the additional tools, configure `LINGARR_TOKEN_FILE` or
+`WIZARR_TOKEN_FILE` alongside the respective service URL. The equivalent
+TOML setting is `api_key_file`. Each tool sends its own `X-Api-Key` header
+only on its fixed diagnostic route. Other public probes remain anonymous.
+A public check leaves `authenticated` null. Call the dedicated tool to
+check access. If Lingarr authentication is disabled upstream, a successful
+request alone cannot establish that the key was validated.
 
 Choose read-only credentials wherever the upstream supports them. Some
 services issue API keys with write privileges. The server limits its own
@@ -239,8 +246,13 @@ subtitle variants with forced and hearing-impaired flags.
 An exact lookup requires a single matching ID. `available` reflects the
 variants Bazarr reports. Its settings can hide embedded subtitles.
 The tools never download or test subtitle files. Lingarr exposes
-its version via `media_versions`. A successful version check says nothing
-about the translation queue.
+its version via `media_versions`. With a key, `lingarr_queue` reads up to ten
+translation requests per page, newest first. Pass an optional one-based
+`page`. The total includes finished jobs. Lingarr counts before reading the page,
+so the total and `has_more` can lag behind new jobs. Each row selects a request ID,
+media ID and type, job type, status and available UTC timestamps. Missing
+or ambiguous timestamps are null. Subtitle content, paths, errors and job
+logs stay private.
 
 ### Requests and collections
 
@@ -256,8 +268,11 @@ to 20 requested seasons per item. The `processing` count includes approved
 requests whose requested variant is unavailable, even without an active
 download. The list can exclude blocklisted media, so its total can differ
 from the count endpoint. Requester identities stay private.
-Wizarr uses the public health endpoint via `media_status`. No invitations,
-codes, contact information or invitation links are requested.
+Wizarr uses the public health endpoint via `media_status`. With a key,
+`wizarr_status` reads the four `/api/status` counts (`users`, `invites`,
+`pending`, `expired`). These categories can overlap. Wizarr may record key
+usage. No account lists, invitation codes, contact information or invitation
+links are requested.
 
 Kometa runs on a schedule. Its tool appears when Prometheus or Loki is
 configured. All three signals are independent. Plex counts include
