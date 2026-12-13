@@ -73,6 +73,8 @@ operations! {
         "Contact trackers for one Radarr movie torrent. Health evidence can affect every file in that torrent.";
     ScrapeEpisode, "flodni_scrape_episode", "flodni", "L2",
         "Contact trackers for one Sonarr episode torrent. Health evidence can affect every episode in a pack.";
+    PlexRefresh, "plex_refresh_metadata", "plex", "L2",
+        "Refresh metadata for one Plex movie or episode. Checks local assets and can change metadata and artwork. Plex reports acceptance only.";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,7 +168,8 @@ impl Op {
     pub fn needs_readiness(self) -> bool {
         matches!(
             self,
-            Self::ProbeMovie
+            Self::PlexRefresh
+                | Self::ProbeMovie
                 | Self::ProbeEpisode
                 | Self::SubtitleMovie
                 | Self::SubtitleEpisode
@@ -200,6 +203,8 @@ impl Op {
 
     pub fn register(self, server: &mut Actions) -> Result<()> {
         let schema = match self {
+            Self::PlexRefresh => schema_for_input::<Target>(),
+
             Self::ProbeMovie | Self::ProbeEpisode | Self::ScrapeMovie | Self::ScrapeEpisode => {
                 schema_for_input::<Target>()
             }
@@ -262,6 +267,12 @@ impl Op {
 
     fn parse_spec(self, value: Value) -> Result<Spec> {
         let (id, param) = match self {
+            Self::PlexRefresh => {
+                let input: Target =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                (input.target_id, None)
+            }
+
             Self::ProbeMovie | Self::ProbeEpisode | Self::ScrapeMovie | Self::ScrapeEpisode => {
                 let input: Target =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
@@ -332,6 +343,18 @@ impl Op {
 impl Spec {
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
+            (Op::PlexRefresh, [1, section]) if self.param.is_none() => Ok(json!({
+                "media_type":"movie","rating_key":self.target,"section_id":section
+            })),
+            (Op::PlexRefresh, [4, section, parent, grandparent, season, episode])
+                if self.param.is_none() =>
+            {
+                Ok(json!({
+                    "media_type":"episode","rating_key":self.target,"section_id":section,
+                    "parent_rating_key":parent,"grandparent_rating_key":grandparent,"season_number":season,"episode_number":episode
+                }))
+            }
+
             (Op::ProbeMovie | Op::ScrapeMovie, [tmdb, file, index]) if self.param.is_none() => {
                 Ok(json!({
                   "radarr_id":self.target,"tmdb_id":tmdb,"file_id":file,"file_index":index
@@ -430,6 +453,7 @@ impl Spec {
 
     pub async fn prepare(self, engine: &Engine) -> Result<Prepared> {
         match self.op {
+            Op::PlexRefresh => super::plex::prepare(self, engine).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::prepare(self, engine).await
             }
@@ -454,6 +478,7 @@ impl Spec {
     }
     pub async fn dispatch(self, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
         match self.op {
+            Op::PlexRefresh => super::plex::dispatch(self, engine, fresh).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::dispatch(self, engine, fresh).await
             }
@@ -478,6 +503,7 @@ impl Spec {
     }
     pub async fn verify(self, engine: &Engine, record: &Record) -> Result<Outcome> {
         match self.op {
+            Op::PlexRefresh => super::plex::verify(self, engine, record).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::verify(self, engine, record).await
             }

@@ -164,6 +164,10 @@ impl Provider {
                 "/api/library/probe" => request.timeout(Duration::from_secs(80)),
                 _ => request,
             }
+        } else if self.service == "plex" {
+            request
+                .header("X-Plex-Token", key)
+                .header("Accept", "application/json")
         } else {
             request.header("X-Api-Key", key)
         };

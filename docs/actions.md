@@ -53,7 +53,7 @@ never verify the target and never return a plan ID.
   `lingarr_retry_translation`
 - `flodni_retry_warmup`, `flodni_evict_cache_item`,
   `flodni_repair_library_item`
-- `plex_fix_match`, `plex_stop_session`
+- `plex_scan_library_path`, `plex_fix_match`, `plex_stop_session`
 - `wizarr_create_invitation`, `wizarr_revoke_invitation`
 
 ## Plans and local approval
@@ -351,6 +351,30 @@ version 1 journals in a transaction. Use the same version for the local
 CLI. Older binaries reject version 2. Never restore an older journal to
 recover approvals.
 
+## Plex item maintenance
+
+Configure `[providers.plex]` with the Plex server origin and a private
+key file. The adapter sends the credential in the Plex token header.
+Use `plex_refresh_metadata` with a positive numeric Plex rating key as
+`target_id`. Only one movie or episode with a stable Plex-native GUID
+qualifies. The operator sees the library section and, for an episode,
+the series, season and episode coordinates. Keep show and season refreshes
+outside this operation.
+
+Planning and execution require fresh readiness evidence. Revalidate
+the Plex server, item, GUID, library and episode identity before sending
+one [metadata refresh](https://developer.plex.tv/pms/#tag/Metadata/operation/refreshMetadataItem).
+Plex can check local assets, fetch metadata and change artwork. A 200
+response confirms acceptance only. A changed timestamp cannot prove
+who refreshed the item. Inspect Plex and resolve the local record after
+independent verification. Never repeat a refresh to test its status.
+
+`plex_scan_library_path` is advisory. Before enabling a directory scan,
+verify the deployed method, the mount as seen by Plex, target reachability,
+library root and effects on sibling files in a separate staging system.
+Never submit a caller-supplied path, drop the path restriction or retry
+another method. Match changes and session termination remain advisory.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates
@@ -387,7 +411,7 @@ contract for a requested operation.
 | Bazarr | L2 search configured subtitle providers for a single item | May consume provider quota and update indexes. |
 | Lingarr | L2 cancel an eligible request | Processing can race with cancellation. |
 | Flodni | L2 test one file or scrape one torrent | A probe can change automatic failure evidence. A scrape contacts trackers. |
-| Plex | L2 refresh one item's metadata or request a tightly scoped scan | Avoid library-wide fallbacks and refuse uncertain storage or scope. |
+| Plex | L2 refresh one movie or episode | Can check local assets and update metadata. Directory scans are advisory. |
 
 For Seerr, verify the configured creation account before issuing a plan
 and again before submitting. Reject admin, management, auto-approval or
