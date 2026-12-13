@@ -148,7 +148,7 @@ pub(crate) fn read_regular(
     Ok(contents)
 }
 
-fn read_token(path: &Path) -> Result<String, &'static str> {
+pub(crate) fn read_token(path: &Path) -> Result<String, &'static str> {
     let contents = read_regular(
         path,
         TOKEN_LIMIT + 2,
