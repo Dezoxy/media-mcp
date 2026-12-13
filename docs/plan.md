@@ -16,6 +16,7 @@ product changes in separate commits.
 | S003 | Container and release automation | CI checks images and validates calendar tags | S002 |
 | S004 | Configurable read-only integrations | An MCP client can inspect configured endpoints with synthetic API fixtures | S003 |
 | S005 | Plex and Tautulli playback diagnostics | Trusted clients can inspect playback and bounded history without exposing private paths | S004 |
+| S006 | Sonarr and Radarr library and import diagnostics | Tools report bounded queues and events and identify individual missing items | S005 |
 
 ### Follow-up backlog
 
@@ -50,6 +51,7 @@ HTTP. Approved tags trigger image publication.
 | 2026-12-13 | S003 | Container and release automation | [S003.md](plan/steps/S000-S019/S003.md) |
 | 2026-12-13 | S004 | Configurable read-only integrations | [S004.md](plan/steps/S000-S019/S004.md) |
 | 2026-12-13 | S005 | Plex and Tautulli playback diagnostics | [S005.md](plan/steps/S000-S019/S005.md) |
+| 2026-12-13 | S006 | Sonarr and Radarr library and import diagnostics | [S006.md](plan/steps/S000-S019/S006.md) |
 
 ### In flight
 

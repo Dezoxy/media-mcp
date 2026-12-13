@@ -25,7 +25,7 @@ workspace "Media MCP" "Read-only diagnostics for self-hosted media." {
         client -> media "Requests diagnostics" "MCP over stdio"
         client -> portal "Requests remote diagnostics" "OAuth over HTTPS"
         portal -> media "Requests diagnostics through a local connector" "Streamable HTTP with a dedicated bearer token"
-        media -> providers "Checks configured service health, versions and connectivity" "Allowlisted HTTP GET with service credentials where required"
+        media -> providers "Reads library, playback, automation and monitoring metadata" "Allowlisted HTTP GET with service credentials where required"
         media -> flodni "Reads health, session, library and torrent metadata" "HTTP with a scoped read token"
     }
 

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod arr;
 mod config;
 mod flodni;
 mod http;
@@ -187,7 +188,7 @@ async fn serve() -> Result<(), &'static str> {
         .find(|e| e.name == "flodni")
         .map(|e| Flodni::new(&e.url, e.token.as_deref().ok_or("missing Flodni token")?))
         .transpose()?;
-    let mut tool_router = Media::tool_router() + Media::playback_tools();
+    let mut tool_router = Media::tool_router() + Media::playback_tools() + Media::library_tools();
     // Only shared media tools and explicitly enabled providers are callable.
     for tool in tool_router.list_all() {
         let (provider, _) = tool.name.split_once('_').ok_or("invalid tool name")?;
