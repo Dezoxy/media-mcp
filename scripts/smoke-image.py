@@ -10,6 +10,12 @@ import threading
 import uuid
 
 TOOLS = {
+    "media_status",
+    "media_versions",
+    "media_connectivity",
+    "media_diagnostics",
+    "media_integrations",
+    "media_capabilities",
     "flodni_status",
     "flodni_sessions",
     "flodni_library_audit",

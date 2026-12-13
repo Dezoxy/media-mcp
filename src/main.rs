@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
+mod config;
 mod flodni;
 mod http;
+mod probe;
 
 use flodni::Flodni;
 use rmcp::{
@@ -21,7 +23,8 @@ const APP_VERSION: &str = match option_env!("APP_VERSION") {
 
 #[derive(Clone)]
 struct Media {
-    upstream: Flodni,
+    upstream: Option<Flodni>,
+    registry: probe::Registry,
     slots: Arc<Semaphore>,
     tool_router: ToolRouter<Self>,
 }
@@ -50,11 +53,58 @@ impl Media {
     }
 
     #[tool(
+        description = "Check connectivity and summarize Grafana read permissions, playback count and mount status where available.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_diagnostics(&self) -> CallToolResult {
+        self.run(self.registry.report(probe::View::Diagnostics))
+            .await
+    }
+    #[tool(
+        description = "Check reachability and credential acceptance. Null means unverified.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_connectivity(&self) -> CallToolResult {
+        self.run(self.registry.report(probe::View::Connectivity))
+            .await
+    }
+    #[tool(
+        description = "Check services and return available numeric version components.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_versions(&self) -> CallToolResult {
+        self.run(self.registry.report(probe::View::Versions)).await
+    }
+    #[tool(
+        description = "Check enabled services and return individual status codes.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_status(&self) -> CallToolResult {
+        self.run(self.registry.report(probe::View::Status)).await
+    }
+    #[tool(
+        description = "List supported checks and credential headers without contacting services.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_capabilities(&self) -> CallToolResult {
+        CallToolResult::structured(self.registry.inventory(true))
+    }
+    #[tool(
+        description = "List enabled and disabled integrations without contacting them.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_integrations(&self) -> CallToolResult {
+        CallToolResult::structured(self.registry.inventory(false))
+    }
+    #[tool(
         description = "Summarize Flodni health, startup, mount and invalid stubs.",
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn flodni_status(&self) -> CallToolResult {
-        self.run(self.upstream.status()).await
+        let Some(upstream) = &self.upstream else {
+            return CallToolResult::structured_error(json!({"error":"Flodni disabled"}));
+        };
+        self.run(upstream.status()).await
     }
 
     #[tool(
@@ -62,7 +112,10 @@ impl Media {
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn flodni_sessions(&self) -> CallToolResult {
-        self.run(self.upstream.sessions()).await
+        let Some(upstream) = &self.upstream else {
+            return CallToolResult::structured_error(json!({"error":"Flodni disabled"}));
+        };
+        self.run(upstream.sessions()).await
     }
 
     #[tool(
@@ -70,7 +123,10 @@ impl Media {
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn flodni_library_audit(&self) -> CallToolResult {
-        self.run(self.upstream.audit()).await
+        let Some(upstream) = &self.upstream else {
+            return CallToolResult::structured_error(json!({"error":"Flodni disabled"}));
+        };
+        self.run(upstream.audit()).await
     }
 
     #[tool(
@@ -78,7 +134,10 @@ impl Media {
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn flodni_torrent_health(&self) -> CallToolResult {
-        self.run(self.upstream.torrent_health()).await
+        let Some(upstream) = &self.upstream else {
+            return CallToolResult::structured_error(json!({"error":"Flodni disabled"}));
+        };
+        self.run(upstream.torrent_health()).await
     }
 }
 
@@ -93,16 +152,32 @@ async fn serve() -> Result<(), &'static str> {
         }
         _ => return Err("usage: media-mcp [--http|--version]"),
     };
-    let url = env::var("FLODNI_URL").map_err(|_| "set FLODNI_URL")?;
-    let token =
-        env::var("FLODNI_TOKEN").map_err(|_| "set FLODNI_TOKEN to a dedicated read token")?;
+    let registry = probe::Registry::new(config::load()?)?;
+    let upstream = registry
+        .endpoints
+        .iter()
+        .find(|e| e.name == "flodni")
+        .map(|e| Flodni::new(&e.url, e.token.as_deref().ok_or("missing Flodni token")?))
+        .transpose()?;
+    let mut tool_router = Media::tool_router();
+    if upstream.is_none() {
+        for name in [
+            "flodni_status",
+            "flodni_sessions",
+            "flodni_library_audit",
+            "flodni_torrent_health",
+        ] {
+            tool_router.remove_route(name);
+        }
+    }
     let server = Media {
-        upstream: Flodni::new(&url, &token)?,
+        upstream,
+        registry,
         slots: Arc::new(Semaphore::new(4)),
-        tool_router: Media::tool_router(),
+        tool_router,
     };
     if http {
-        return http::serve(server, &token).await;
+        return http::serve(server).await;
     }
     server
         .serve(stdio())
