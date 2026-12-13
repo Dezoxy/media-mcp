@@ -25,7 +25,7 @@ requests to Flodni. The tests exercise the MCP entry point.
 
 ## Part D — Open questions
 
-Remote transport and project licensing await owner decisions.
+The project uses the MIT license. Authenticated Streamable HTTP will follow in a separate PR.
 
 ## Part E — Where the steps stand
 

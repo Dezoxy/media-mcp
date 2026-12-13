@@ -61,3 +61,8 @@ See [documentation](docs/README.md), [contributor instructions](AGENTS.md)
 and [security reporting](SECURITY.md). Review optional agent settings and
 hooks before enabling them. See [tooling provenance](.claude/UPSTREAM.md)
 and [upstream license](.claude/UPSTREAM-LICENSE).
+
+## License
+
+Media MCP uses the [MIT license](LICENSE). Vendored agent tooling retains
+its [upstream copyright and license](.claude/UPSTREAM-LICENSE).
