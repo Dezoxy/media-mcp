@@ -9,6 +9,7 @@ mod engine;
 mod journal;
 mod local;
 mod operation;
+mod plex;
 mod readiness;
 mod seerr;
 mod subtitles;

@@ -47,6 +47,10 @@ const ADVISORIES: &[Advisory] = &[
         impact: "Repair may replace a link with an unreadable target. Inspect the mapping and require a successful read first.",
     },
     Advisory {
+        name: "plex_scan_library_path",
+        impact: "A directory scan can affect sibling episodes and mark media unavailable. Verify the exact Plex-visible directory and supported scan method with an operator.",
+    },
+    Advisory {
         name: "plex_fix_match",
         impact: "Rematching can change identity, metadata and watch history. Verify both identities and back up the library.",
     },
