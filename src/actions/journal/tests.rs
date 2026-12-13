@@ -77,7 +77,7 @@ fn accepted_running_and_unknown_have_distinct_audit_events() {
                 id,
                 State::Dispatching,
                 State::Accepted,
-                Some(0),
+                Some((0, None)),
                 "no",
                 NOW + 3
             )
@@ -101,7 +101,7 @@ fn accepted_running_and_unknown_have_distinct_audit_events() {
                 id,
                 State::Dispatching,
                 State::Accepted,
-                Some(10),
+                Some((10, None)),
                 "accepted",
                 NOW + 3
             )
@@ -112,7 +112,7 @@ fn accepted_running_and_unknown_have_distinct_audit_events() {
             id,
             State::Dispatching,
             State::Accepted,
-            Some(10),
+            Some((10, None)),
             "accepted",
             NOW + 3,
         )
@@ -137,7 +137,7 @@ fn accepted_running_and_unknown_have_distinct_audit_events() {
                 id,
                 State::Accepted,
                 State::Running,
-                Some(11),
+                Some((11, None)),
                 "running",
                 NOW + 4
             )
@@ -477,10 +477,105 @@ fn rollback_sidecar_inherits_database_permissions() {
     let rollback = dir.join("actions.sqlite3-journal");
     server.transaction(|tx| {
         db(tx.execute("INSERT INTO plans VALUES (
-            lower(hex(randomblob(16))), 'monitor', 1, NULL, ?1, '[]', 0, 300, 0, 'pending', NULL, 'test')", [BINDING]))?;
+            lower(hex(randomblob(16))), 'monitor', 1, NULL, ?1, '[]', 0, 300, 0, 'pending', NULL, 'test', NULL)", [BINDING]))?;
         let meta = fs::symlink_metadata(&rollback).unwrap();
         assert!(validate_file(&meta).is_ok());
         Ok(())
     }).unwrap();
     assert!(!rollback.exists());
+}
+
+#[test]
+fn server_migrates_v1_without_losing_approval_or_rewriting_existing_jobs() {
+    let (_tmp, dir, server, owner) = fixture();
+    let plan = server.propose(spec(8), BINDING, &[], NOW).unwrap();
+    owner.approve(&plan.id, NOW + 1).unwrap();
+    let pending = server.propose(spec(9), BINDING, &[], NOW).unwrap();
+    owner.approve(&pending.id, NOW + 1).unwrap();
+    server.claim(&pending.id, NOW + 2).unwrap();
+    server
+        .finish(
+            &pending.id,
+            State::Dispatching,
+            State::Accepted,
+            Some((4, None)),
+            "accepted",
+            NOW + 3,
+        )
+        .unwrap();
+    drop(owner);
+    server
+        .transaction(|tx| {
+            db(tx.execute_batch(
+                "ALTER TABLE plans DROP COLUMN job_started_at; PRAGMA user_version=1;",
+            ))
+        })
+        .unwrap();
+    drop(server);
+    assert!(Journal::open(&dir, false).is_err());
+    let migrated = Journal::open(&dir, true).unwrap();
+    assert_eq!(
+        migrated.get(&plan.id, NOW + 4).unwrap().state,
+        State::Approved
+    );
+    let receipt = migrated.get(&pending.id, NOW + 4).unwrap();
+    assert_eq!((receipt.job, receipt.job_started_at), (Some(4), None));
+    assert!(Journal::open(&dir, false).is_ok());
+}
+
+#[test]
+fn scrape_start_time_is_immutable_across_restart_and_polling() {
+    let (_tmp, dir, server, owner) = fixture();
+    let plan = server
+        .propose(
+            Spec {
+                op: Op::ScrapeMovie,
+                target: 8,
+                param: None,
+            },
+            BINDING,
+            &[3, 4, 5],
+            NOW,
+        )
+        .unwrap();
+    let id = &plan.id;
+    owner.approve(id, NOW + 1).unwrap();
+    server.claim(id, NOW + 2).unwrap();
+    server
+        .finish(
+            id,
+            State::Dispatching,
+            State::Accepted,
+            Some((7, Some(NOW))),
+            "accepted",
+            NOW + 3,
+        )
+        .unwrap();
+    drop(server);
+    let reopened = Journal::open(&dir, true).unwrap();
+    for start in [None, Some(0), Some(NOW + 1)] {
+        assert!(
+            reopened
+                .finish(
+                    id,
+                    State::Accepted,
+                    State::Verified,
+                    Some((7, start)),
+                    "completed",
+                    NOW + 4
+                )
+                .is_err()
+        );
+    }
+    let final_record = reopened
+        .finish(
+            id,
+            State::Accepted,
+            State::Verified,
+            Some((7, Some(NOW))),
+            "completed",
+            NOW + 4,
+        )
+        .unwrap();
+    assert_eq!(final_record.job_started_at, Some(NOW));
 }

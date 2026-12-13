@@ -137,7 +137,7 @@ impl Provider {
             .send()
             .await
             .map_err(|_| "Seerr unavailable")?;
-        Self::decode(response).await
+        Self::decode(response, false).await
     }
 
     fn build(
@@ -154,7 +154,19 @@ impl Provider {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
-        let mut request = self.client.request(method, url).header("X-Api-Key", key);
+        let request = self.client.request(method, url);
+        let mut request = if self.service == "flodni" {
+            let request = request.bearer_auth(&self.token);
+            match path {
+                "/api/library/list" | "/api/torrents/health" => {
+                    request.timeout(Duration::from_secs(15))
+                }
+                "/api/library/probe" => request.timeout(Duration::from_secs(80)),
+                _ => request,
+            }
+        } else {
+            request.header("X-Api-Key", key)
+        };
         if let Some(value) = body {
             let bytes = serde_json::to_vec(value).map_err(|_| "invalid provider request")?;
             if bytes.len() > 64 * 1024 {
@@ -172,18 +184,24 @@ impl Provider {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<(u16, Value)> {
-        Self::decode(self.request(method, path, query, body).await?).await
+        let bulk = self.service == "flodni"
+            && matches!(path, "/api/library/list" | "/api/torrents/health");
+        Self::decode(self.request(method, path, query, body).await?, bulk).await
     }
 
-    async fn decode(mut response: reqwest::Response) -> Result<(u16, Value)> {
-        const LIMIT: usize = 2 * 1024 * 1024;
+    async fn decode(mut response: reqwest::Response, bulk: bool) -> Result<(u16, Value)> {
+        let limit: usize = if bulk {
+            32 * 1024 * 1024
+        } else {
+            2 * 1024 * 1024
+        };
         let status = response.status().as_u16();
         if !response.status().is_success() {
             return Ok((status, Value::Null));
         }
         if response
             .content_length()
-            .is_some_and(|size| size > LIMIT as u64)
+            .is_some_and(|size| size > limit as u64)
         {
             return Err("provider response too large");
         }
@@ -193,13 +211,18 @@ impl Provider {
             .await
             .map_err(|_| "incomplete provider response")?
         {
-            if bytes.len() + chunk.len() > LIMIT {
+            if bytes.len() + chunk.len() > limit {
                 return Err("provider response too large");
             }
             bytes.extend_from_slice(&chunk);
         }
         let data = if bytes.is_empty() {
             Value::Null
+        } else if bulk {
+            tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes))
+                .await
+                .map_err(|_| "provider decoding failed")?
+                .map_err(|_| "invalid provider response")?
         } else {
             serde_json::from_slice(&bytes).map_err(|_| "invalid provider response")?
         };

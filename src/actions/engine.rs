@@ -48,7 +48,7 @@ impl Record {
             "target_id":self.spec.target,"scope":self.spec.summary(&self.scope)?,
             "risk":self.spec.op.risk(),"impact":self.spec.op.impact(),
             "created_at":self.created,"expires_at":self.expires,"updated_at":self.updated,
-            "job_id":self.job,"result":self.note,
+            "job_id":self.job,"job_started_at":self.job_started_at,"result":self.note,
         }))
     }
 }
@@ -60,7 +60,18 @@ impl Engine {
         config: &str,
         allowed: Vec<Op>,
     ) -> Result<Arc<Self>> {
-        let required: BTreeSet<_> = allowed.iter().map(|op| op.provider()).collect();
+        let mut required: BTreeSet<_> = allowed.iter().map(|op| op.provider()).collect();
+        for op in &allowed {
+            match op {
+                Op::ProbeEpisode | Op::ScrapeEpisode => {
+                    required.insert("sonarr");
+                }
+                Op::ProbeMovie | Op::ScrapeMovie => {
+                    required.insert("radarr");
+                }
+                _ => {}
+            }
+        }
         if settings
             .providers
             .keys()
@@ -173,7 +184,7 @@ impl Engine {
             return Err("operation disabled");
         }
         self.check_readiness(spec.op)?;
-        let prepared = timeout(Duration::from_secs(18), spec.prepare(self))
+        let prepared = timeout(spec.op.preparation_timeout(), spec.prepare(self))
             .await
             .map_err(|_| "planning timed out")??;
         let binding = self.binding(spec, &prepared)?;
@@ -207,7 +218,7 @@ impl Engine {
                 &record.id,
                 record.state,
                 outcome.state,
-                outcome.job,
+                outcome.job.map(|id| (id, outcome.job_started_at)),
                 outcome.note,
                 t,
             )
@@ -247,13 +258,13 @@ impl Engine {
             return Err("action requires fresh local approval");
         }
         let record = self.db(move |db, t| db.claim(&id, t)).await?;
-        let fresh = timeout(Duration::from_secs(18), self.recheck(&record)).await;
+        let fresh = timeout(record.spec.op.preparation_timeout(), self.recheck(&record)).await;
         let result = match fresh {
             Ok(Ok(prepared))
                 if now().is_ok_and(|at| at >= record.created && at < record.expires) =>
             {
                 match timeout(
-                    Duration::from_secs(15),
+                    record.spec.op.submission_timeout(),
                     record.spec.dispatch(self, prepared),
                 )
                 .await
@@ -281,7 +292,12 @@ impl Engine {
         ) {
             return record.describe();
         }
-        let result = timeout(Duration::from_secs(15), record.spec.verify(self, &record))
+        let deadline = if matches!(record.spec.op, Op::ScrapeMovie | Op::ScrapeEpisode) {
+            Duration::from_secs(55)
+        } else {
+            Duration::from_secs(15)
+        };
+        let result = timeout(deadline, record.spec.verify(self, &record))
             .await
             .map_err(|_| "verification timed out")??;
         self.finish(record, result).await

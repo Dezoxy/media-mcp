@@ -38,7 +38,8 @@ const SCHEMA: &str = "
         state TEXT NOT NULL CHECK(state IN ('pending', 'approved', 'dispatching', 'accepted',
             'running', 'verified', 'failed', 'unknown', 'expired', 'stale', 'resolved')),
         job INTEGER CHECK(job > 0),
-        note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 48 AND note NOT GLOB '*[^a-z0-9_]*')
+        note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 48 AND note NOT GLOB '*[^a-z0-9_]*'),
+        job_started_at INTEGER CHECK(job_started_at IS NULL OR (job_started_at > 0 AND job IS NOT NULL))
     ) STRICT;
     CREATE INDEX plans_created ON plans(created);
     CREATE UNIQUE INDEX plans_open_target ON plans(op, target)
@@ -59,7 +60,7 @@ const SCHEMA: &str = "
     CREATE TRIGGER record_transition AFTER UPDATE OF state ON plans WHEN OLD.state <> NEW.state BEGIN
         INSERT INTO events(plan_id, state, at, note) VALUES (NEW.id, NEW.state, NEW.updated, NEW.note);
     END;
-    PRAGMA user_version = 1;
+    PRAGMA user_version = 2;
 ";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -124,6 +125,7 @@ pub(super) struct Record {
     pub updated: i64,
     pub state: State,
     pub job: Option<i64>,
+    pub job_started_at: Option<i64>,
     pub note: String,
 }
 
@@ -201,7 +203,12 @@ impl Journal {
                     }
                     db(tx.execute_batch(SCHEMA))?;
                 }
-                1 => {}
+                1 if server => db(tx.execute_batch(
+                    "ALTER TABLE plans ADD COLUMN job_started_at INTEGER
+                        CHECK(job_started_at IS NULL OR (job_started_at > 0 AND job IS NOT NULL));
+                     PRAGMA user_version = 2;",
+                ))?,
+                2 => {}
                 _ => return Err("action journal schema is unsupported"),
             }
             if server {
@@ -321,12 +328,13 @@ impl Journal {
         id: &str,
         previous: State,
         next: State,
-        job: Option<i64>,
+        receipt: Option<(i64, Option<i64>)>,
         note: &'static str,
         now: i64,
     ) -> Result<Record> {
         self.require_role(true)?;
         validate_lookup(id, now)?;
+        let (job, started_at) = receipt.map_or((None, None), |(id, start)| (Some(id), start));
         if !matches!(
             (previous, next),
             (
@@ -345,18 +353,23 @@ impl Journal {
                 State::Verified | State::Failed
             ) | (State::Running, State::Unknown)
         ) || job.is_some_and(|job| job <= 0 || next == State::Stale)
+            || started_at.is_some_and(|t| t <= 0)
             || !valid_note(note)
         {
             return Err("invalid action journal transition");
         }
         self.transaction(|tx| {
-            let record = get_record(tx, id)?;
+            let mut record = get_record(tx, id)?;
             if record.state != previous {
                 return Err("action plan state changed");
             }
-            if record.job.is_some() && job.is_some() && record.job != job {
-                return Err("action job ID changed");
+            if record.job.is_some()
+                && job.is_some()
+                && (record.job != job || record.job_started_at != started_at)
+            {
+                return Err("action job receipt changed");
             }
+            record.job_started_at = record.job_started_at.or(started_at);
             let job = job.or(record.job);
             transition(tx, record, next, job, note, now)
         })
@@ -428,9 +441,17 @@ fn transition(
         return Err("action journal time moved backwards");
     }
     let changed = db(tx.execute(
-        "UPDATE plans SET state = ?2, job = ?3, note = ?4, updated = ?5
+        "UPDATE plans SET state = ?2, job = ?3, note = ?4, updated = ?5, job_started_at = ?7
         WHERE id = ?1 AND state = ?6",
-        params![record.id, next.name(), job, note, now, record.state.name()],
+        params![
+            record.id,
+            next.name(),
+            job,
+            note,
+            now,
+            record.state.name(),
+            record.job_started_at
+        ],
     ))?;
     if changed != 1 {
         return Err("action plan state changed");
@@ -465,7 +486,7 @@ fn get_record(tx: &Transaction<'_>, id: &str) -> Result<Record> {
     db(tx
         .query_row(
             "SELECT id, op, target, param, binding, scope, created, expires,
-        updated, state, job, note FROM plans WHERE id = ?1",
+        updated, state, job, note, job_started_at FROM plans WHERE id = ?1",
             [id],
             read_record,
         )
@@ -500,6 +521,7 @@ fn read_record(row: &Row<'_>) -> rusqlite::Result<Record> {
         updated: row.get(8)?,
         state: State::parse(&state).ok_or(rusqlite::Error::InvalidQuery)?,
         job: row.get(10)?,
+        job_started_at: row.get(12)?,
         note,
     })
 }

@@ -304,6 +304,53 @@ Download, translation and retry remain advisory. No tool can supply a
 subtitle path, select a provider handle or authorize spending on a
 translation.
 
+## Flodni active checks
+
+Use a Radarr movie ID or a Sonarr episode ID as `target_id`. Configure
+the corresponding Arr provider and `[providers.flodni]` with the control
+origin and a separate bearer key file. Limit the Flodni token to `read`
+plus `engine` for probes or `scrape` for tracker checks. Keep this key
+away from diagnostics. Each action needs its own approval.
+
+| Tool | Input system | Possible effects |
+|---|---|---|
+| `flodni_probe_movie` | Radarr | Read up to 1 MiB, update health evidence |
+| `flodni_probe_episode` | Sonarr | Read up to 1 MiB, update health evidence |
+| `flodni_scrape_movie` | Radarr | Contact trackers about one torrent |
+| `flodni_scrape_episode` | Sonarr | Contact trackers about one torrent, possibly an entire pack |
+
+Both planning and final revalidation match the current file ID to a unique
+import in the latest ten entries. They correlate that import with a linked
+stub and its exact file detail. Hashes and paths stay inside the adapter.
+Flodni reports cached link evidence by basename. Duplicate names in the
+category block planning even across torrents. A match cannot prove a
+link is usable right now. A file can change after the final check. The probe API
+binds the hash and mount-relative name and has no file-index precondition.
+Missing, ambiguous or changed evidence blocks the requested action.
+
+A probe requires fresh readiness evidence and can influence automatic
+replacement. The Flodni probe request has an 80-second timeout. The
+actions HTTP deadline is 125 seconds. The diagnostic deadline remains
+40 seconds. A successful probe confirms only the sampled range. A lost
+response stays unresolved. Never infer the outcome from later readers.
+
+A scrape requires an idle tracker worker. Verify the run ID and start
+time against the latest or immediately preceding manual single-torrent
+pass. Check the original file identity again and corroborate the run
+against the exact torrent health entry and its timestamp. Flodni can
+reuse IDs across restarts. A skipped pass has no per-torrent receipt.
+Skipped, lost and overwritten receipts can leave the outcome unknown.
+A completed scrape does not establish readability. A missing receipt
+never permits replay.
+
+Flodni lists a whole category or all torrent health. The process allows
+one such lookup at a time with a 32 MiB response limit. Larger libraries
+need a narrower upstream API. Other responses retain the 2 MiB limit.
+On startup, the actions server adds the optional job start time to
+version 1 journals in a transaction. Use the same version for the local
+CLI. Older binaries reject version 2. Never restore an older journal to
+recover approvals.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates
