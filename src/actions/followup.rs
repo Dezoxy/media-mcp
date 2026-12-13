@@ -109,7 +109,11 @@ fn checks(record: &Record) -> Result<Vec<Value>> {
         (Delete | Replace, _) => list.push(check("flodni_library_audit", json!({}))),
         (PlexStop, _) => list.push(check("plex_sessions", json!({}))),
         (Warm | Evict | Repair, _) => list.push(check("flodni_library_audit", json!({}))),
-        (Translate | Retry, _) => list.push(page("lingarr_queue")),
+        (Translate | Retry, _) => list.push(if record.spec.param == Some(2) {
+            check("bazarr_episode", json!({"sonarr_episode_id":target}))
+        } else {
+            check("bazarr_movie", json!({"radarr_id":target}))
+        }),
         (PlexRefresh | PlexScan | PlexMatch, _) => {
             list.push(check("plex_item", json!({"rating_key":target})));
             list.push(check("plex_sessions", json!({})));
@@ -161,7 +165,7 @@ fn limits(op: Op) -> &'static str {
         }
         Warm | Evict | Repair => "An acknowledged cache change or probe cannot guarantee playback.",
         Translate | Retry => {
-            "Verify the newly created subtitle independently. Guarded translations run outside the ordinary queue."
+            "Check Bazarr before resubmitting. A newly indexed Hungarian subtitle cannot identify the original job."
         }
         PlexRefresh => {
             "Inspect the exact item in Plex. A timestamp change cannot attribute completion to this request."

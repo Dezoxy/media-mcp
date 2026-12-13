@@ -78,7 +78,7 @@ operations! {
     WizRevoke, "wizarr_revoke_invitation", "wizarr", "L3",
         "Delete a pending native Wizarr invitation. Redemption may race deletion. This does not revoke access already granted.";
     Download, "bazarr_download_subtitles", "bazarr", "L3",
-        "Download one candidate from a previous approved search. Consume provider quota and create one new subtitle without overwriting.";
+        "Queue one Bazarr download from an approved search. Uses provider quota. Index checks cannot prevent racing overwrites or prove which job saved a track.";
     Delete, "media_delete_item", "recovery", "L3",
         "Remove one verified library entry. Optionally remove its Radarr record. Requires a full offline copy and metadata. Reconcile indexing separately.";
     Replace, "media_replace_release", "recovery", "L3",
@@ -89,10 +89,10 @@ operations! {
         "Rematch one Plex movie or show to the selected candidate. Metadata and watch history can change.";
     PlexStop, "plex_stop_session", "plex", "L3",
         "Interrupt the exact current Plex session. A viewer may need to resume manually.";
-    Translate, "lingarr_start_translation", "lingarr", "L3",
-        "Send one subtitle to OpenAI through Lingarr. API usage has no per-job cost cap. Existing outputs block this action.";
-    Retry, "lingarr_retry_translation", "lingarr", "L3",
-        "Retry one failed or interrupted translation through OpenAI. Usage can be billed again without a per-job cost cap. Existing outputs block this action.";
+    Translate, "lingarr_start_translation", "bazarr", "L3",
+        "Queue English to Hungarian translation through Bazarr’s configured translator. No per-job cost cap. Index checks cannot prevent a racing overwrite.";
+    Retry, "lingarr_retry_translation", "bazarr", "L3",
+        "Resubmit English to Hungarian translation to Bazarr as a new job. Check earlier work first. This can duplicate charges or overwrite a racing result.";
     Warm, "flodni_retry_warmup", "flodni", "L3",
         "Retry warmup for one registered file. This can contact peers and consume cache space.";
     Evict, "flodni_evict_cache_item", "flodni", "L3",
@@ -198,7 +198,7 @@ enum Kind {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct MediaTarget {
-    /// Lingarr ID for translations, Radarr movie or Sonarr episode ID for Flodni.
+    /// Radarr movie ID or Sonarr episode ID. Retries resubmit the same media selection.
     #[schemars(range(min = 1))]
     target_id: i32,
     media_type: Kind,
@@ -251,15 +251,7 @@ impl Op {
 
     pub fn submission_timeout(self) -> std::time::Duration {
         std::time::Duration::from_secs(
-            if matches!(
-                self,
-                Self::Download
-                    | Self::Repair
-                    | Self::Translate
-                    | Self::Retry
-                    | Self::ProbeMovie
-                    | Self::ProbeEpisode
-            ) {
+            if matches!(self, Self::Repair | Self::ProbeMovie | Self::ProbeEpisode) {
                 85
             } else if self == Self::WizCreate {
                 // One write and three readbacks, each with a five-second timeout.
@@ -326,11 +318,9 @@ impl Op {
             Self::Download => schema_for_input::<DownloadChoice>(),
             Self::Delete => schema_for_input::<Removal>(),
             Self::Replace => schema_for_input::<Replacement>(),
-            Self::PlexRefresh | Self::PlexScan | Self::PlexStop | Self::Retry => {
-                schema_for_input::<Target>()
-            }
+            Self::PlexRefresh | Self::PlexScan | Self::PlexStop => schema_for_input::<Target>(),
             Self::PlexMatch => schema_for_input::<MatchChoice>(),
-            Self::Translate | Self::Warm | Self::Evict | Self::Repair => {
+            Self::Translate | Self::Retry | Self::Warm | Self::Evict | Self::Repair => {
                 schema_for_input::<MediaTarget>()
             }
 
@@ -440,7 +430,7 @@ impl Op {
                 }
                 (input.target_id, Some(input.choice.into()))
             }
-            Self::Translate | Self::Warm | Self::Evict | Self::Repair => {
+            Self::Translate | Self::Retry | Self::Warm | Self::Evict | Self::Repair => {
                 let input: MediaTarget =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
                 (
@@ -451,7 +441,7 @@ impl Op {
                     }),
                 )
             }
-            Self::PlexRefresh | Self::PlexScan | Self::PlexStop | Self::Retry => {
+            Self::PlexRefresh | Self::PlexScan | Self::PlexStop => {
                 let input: Target =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
                 (input.target_id, None)
@@ -530,7 +520,9 @@ impl Spec {
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
             (Op::WizCreate | Op::WizRevoke, _) => super::wizarr::summary(self, scope),
-            (Op::Download | Op::Delete | Op::Replace, _) => super::restricted::summary(self, scope),
+            (Op::Download, _) => super::download::summary(self, scope),
+            (Op::Translate | Op::Retry, _) => super::translation::summary(self, scope),
+            (Op::Delete | Op::Replace, _) => super::restricted::summary(self, scope),
             (Op::PlexScan, [section]) if self.param.is_none() => Ok(
                 json!({"section_id":section,"rating_key":self.target,"parent_directory_only":true}),
             ),
@@ -544,9 +536,7 @@ impl Spec {
                     json!({"section_id":section,"rating_key":self.target,"choice":choice,"year":year,"candidate_fingerprint":fingerprint.to_string()}),
                 )
             }
-            (Op::Warm | Op::Evict | Op::Repair | Op::Translate | Op::Retry, _) => {
-                super::guarded::summary(self, scope)
-            }
+            (Op::Warm | Op::Evict | Op::Repair, _) => super::guarded::summary(self, scope),
             (Op::PlexRefresh, [1, section]) if self.param.is_none() => Ok(json!({
                 "media_type":"movie","rating_key":self.target,"section_id":section
             })),
@@ -660,13 +650,11 @@ impl Spec {
             Op::PlexScan | Op::PlexMatch | Op::PlexStop => {
                 super::plex_high::prepare(self, engine).await
             }
-            Op::Warm | Op::Evict | Op::Repair | Op::Translate | Op::Retry => {
-                super::guarded::prepare(self, engine).await
-            }
+            Op::Warm | Op::Evict | Op::Repair => super::guarded::prepare(self, engine).await,
             Op::WizCreate | Op::WizRevoke => super::wizarr::prepare(self, engine).await,
-            Op::Download | Op::Delete | Op::Replace => {
-                super::restricted::prepare(self, engine).await
-            }
+            Op::Download => super::download::prepare(self, engine).await,
+            Op::Translate | Op::Retry => super::translation::prepare(self, engine).await,
+            Op::Delete | Op::Replace => super::restricted::prepare(self, engine).await,
             Op::PlexRefresh => super::plex::prepare(self, engine).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::prepare(self, engine).await
@@ -695,13 +683,13 @@ impl Spec {
             Op::PlexScan | Op::PlexMatch | Op::PlexStop => {
                 super::plex_high::dispatch(self, engine, fresh).await
             }
-            Op::Warm | Op::Evict | Op::Repair | Op::Translate | Op::Retry => {
+            Op::Warm | Op::Evict | Op::Repair => {
                 super::guarded::dispatch(self, engine, fresh).await
             }
             Op::WizCreate | Op::WizRevoke => super::wizarr::dispatch(self, engine, fresh).await,
-            Op::Download | Op::Delete | Op::Replace => {
-                super::restricted::dispatch(self, engine, fresh).await
-            }
+            Op::Download => super::download::dispatch(self, engine, fresh).await,
+            Op::Translate | Op::Retry => super::translation::dispatch(self, engine, fresh).await,
+            Op::Delete | Op::Replace => super::restricted::dispatch(self, engine, fresh).await,
             Op::PlexRefresh => super::plex::dispatch(self, engine, fresh).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::dispatch(self, engine, fresh).await
@@ -730,10 +718,10 @@ impl Spec {
             Op::PlexScan | Op::PlexMatch | Op::PlexStop => {
                 super::plex_high::verify(self, engine, record).await
             }
-            Op::Warm | Op::Evict | Op::Repair | Op::Translate | Op::Retry => {
-                super::guarded::verify(self, engine, record).await
-            }
-            Op::Download | Op::WizCreate | Op::WizRevoke | Op::Delete | Op::Replace => {
+            Op::Warm | Op::Evict | Op::Repair => super::guarded::verify(self, engine, record).await,
+            Op::Download => super::download::verify(self, engine, record).await,
+            Op::Translate | Op::Retry => super::translation::verify(self, engine, record).await,
+            Op::WizCreate | Op::WizRevoke | Op::Delete | Op::Replace => {
                 super::restricted::verify(self, engine, record).await
             }
             Op::PlexRefresh => super::plex::verify(self, engine, record).await,

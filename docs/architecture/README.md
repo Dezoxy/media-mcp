@@ -47,3 +47,4 @@ implemented action coverage and remaining deployment work see the
 - [0028. Select higher-risk operations individually](decisions/0028-explicit-high-risk-operations.md)
 - [0029. Use Lingarr's configured OpenAI model for subtitle translation](decisions/0029-lingarr-openai.md)
 - [0030. Use the native Wizarr invitation API](decisions/0030-native-wizarr.md)
+- [0031. Use native Bazarr for subtitle writes and translation](decisions/0031-native-subtitles.md)

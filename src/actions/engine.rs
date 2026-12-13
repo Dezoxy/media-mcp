@@ -33,6 +33,7 @@ pub(super) fn now() -> Result<i64> {
 
 pub(super) struct Engine {
     approval: super::Approval,
+    pub(super) candidates: super::download::Candidates,
     providers: BTreeMap<String, Provider>,
     allowed: Vec<Op>,
     journal: Arc<Journal>,
@@ -115,6 +116,7 @@ impl Engine {
         journal.maintain(now()?)?;
         let instance = Arc::new(Self {
             approval: settings.approval,
+            candidates: Default::default(),
             providers,
             readiness_file: settings.readiness_file.map(|p| base.join(p)),
             allowed,
@@ -140,6 +142,10 @@ impl Engine {
 
     pub fn tokens(&self) -> impl Iterator<Item = &str> {
         self.providers.values().map(|p| p.token.as_str())
+    }
+
+    pub(super) fn allowed(&self, op: Op) -> bool {
+        self.allowed.contains(&op)
     }
 
     pub fn provider(&self, name: &str) -> Result<&Provider> {
@@ -196,7 +202,7 @@ impl Engine {
     }
 
     pub async fn propose(&self, spec: Spec) -> Result<Value> {
-        if !self.allowed.contains(&spec.op) {
+        if !self.allowed(spec.op) {
             return Err("operation disabled");
         }
         self.check_readiness(spec.op)?;
@@ -228,7 +234,7 @@ impl Engine {
 
     async fn load(&self, id: String) -> Result<Record> {
         let record = self.db(move |db, t| db.get(&id, t)).await?;
-        if !self.allowed.contains(&record.spec.op) || !record.binding.starts_with(&self.policy) {
+        if !self.allowed(record.spec.op) || !record.binding.starts_with(&self.policy) {
             return Err("action policy changed");
         }
         record.spec.summary(&record.scope)?;

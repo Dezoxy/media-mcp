@@ -86,13 +86,12 @@ See [ADR 28](architecture/decisions/0028-explicit-high-risk-operations.md).
 
 ### Conditional writes
 
-The [provider instructions](../providers/README.md) cover version-pinned
-patches and the local helper. Stock provider APIs cannot enforce these
-conditions. Do not enable an operation until its requirements are met.
+The [provider instructions](../providers/README.md) cover native APIs
+and the recovery helper. Do not enable an operation until its requirements are met.
 
 | Operation | Exact input | Effect |
 |---|---|---|
-| `bazarr_download_subtitles` | `target_id`, `media_type` of movie or episode, `candidate_id` | One create-only SRT from the previous approved search. Use the ID in `delivery.candidates` within five minutes. |
+| `bazarr_download_subtitles` | `target_id`, `media_type` of movie or episode, `candidate_id` | Queue one native download after index checks. Overwrites remain possible. Use the ID in `delivery.candidates` within five minutes. |
 | `wizarr_create_invitation` | Wizarr server `target_id` and `library_id` | Request one Plex library, one use and 24 hours to redeem. Saved scope unverified. Access may continue after redemption. |
 | `wizarr_revoke_invitation` | Invitation `target_id` | Check for a pending single-use invitation. Deletion can race redemption and does not revoke a Plex share. |
 | `media_delete_item` | Enrollment `target_id` and explicit boolean `remove_record` | Quarantine one enrolled link. Optional removal of the exact Radarr movie record only. |
@@ -381,7 +380,8 @@ A Bazarr provider search can consume quota and reindex media. Even though
 the request uses HTTP GET, only an approved execution can submit it.
 Require fresh readiness evidence and an available provider. Results say
 whether Bazarr reported any candidates. An empty result can also reflect
-provider failures. Candidate references stay private. A missing response
+provider failures. Only numeric candidate IDs and
+sanitized selection details reach the caller. A missing response
 leaves an unknown outcome. Verification never repeats the search.
 
 Lingarr requires the same movie or episode job in the latest 50 requests
@@ -392,17 +392,19 @@ Lingarr can mark a completed job cancelled. A verified result confirms
 the observed status only. It cannot guarantee that no subtitle was written
 or that charges stopped. Inspect the provider when either matters.
 
-With the guarded Lingarr API, `lingarr_start_translation` accepts a
-Lingarr media ID as `target_id` and `media_type` of `movie` or `episode`.
-`lingarr_retry_translation` takes the failed request ID as `target_id`.
-The server fixes both languages, checks the source fingerprint and creates
-a new output only if the destination is absent. Execution sends subtitle
-text to OpenAI using the model and API credential configured in Lingarr.
-The review identifies OpenAI and the absence of a per-job cost cap. A
-model change invalidates a pending plan. Account usage can be billed even
-if the write fails. Inspect the output before retrying an uncertain result.
-There is no automatic fallback to the ordinary queue.
-See the [Lingarr setup](../providers/lingarr/README.md).
+For compatibility, `lingarr_start_translation` and
+`lingarr_retry_translation` keep their names. Both use the Bazarr API key,
+a Radarr movie ID or Sonarr episode ID as `target_id`, and `media_type`
+of `movie` or `episode`. Retry submits a fresh job after a new review.
+Check the earlier job in Bazarr first. It can still be running.
+
+Bazarr translates an indexed English SRT to Hungarian using its configured
+translator. Configure Lingarr with OpenAI. Usage has no per-job cost cap.
+Native downloads and translations check the index before submitting, but
+racing or unindexed files can be overwritten. Accepted requests have no
+queue ID. Use `action_verify` to observe a matching indexed subtitle later.
+This cannot identify the writer. See the
+[Bazarr setup](../providers/bazarr/README.md).
 
 ## Flodni active checks
 

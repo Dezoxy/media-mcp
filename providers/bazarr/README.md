@@ -1,67 +1,49 @@
-# Bazarr v1.6.3 guarded subtitle download patch
+# Native Bazarr subtitle actions
 
-`guarded.patch` targets upstream Bazarr release `v1.6.3`, commit
-`63233e50926eee5386efdf1e179bc594b4214727`. It adds an opt-in, create-only
-provider download path for media-mcp.
+Use the official Bazarr image. The adapter targets the
+[v1.6.3 API](https://github.com/morpheus65535/bazarr/tree/v1.6.3/bazarr/api).
+Configure the private Bazarr URL and API key file in the actions instance.
+Select each write in both `allow` and `execute_l3`.
 
-From a clean checkout of the upstream commit, verify and apply the patch.
-Set `patch` to its absolute path in your media-mcp checkout.
+## Before enabling
 
-```sh
-git switch --detach 63233e50926eee5386efdf1e179bc594b4214727
-git apply --check "$patch"
-git apply "$patch"
-```
+- Use language-tagged files beside each video. Disable single-language
+  naming and set the subtitle folder to the current directory.
+- Configure [Lingarr](../lingarr/README.md) as the Bazarr translator.
+  Check this in Bazarr before activation and after configuration changes.
+  The native request uses the configured translator. Media MCP avoids
+  reading the full settings endpoint, which includes unrelated credentials.
+- Refresh the subtitle index. Test on a disposable title with an English
+  external SRT and no Hungarian subtitle, then confirm the index reflects
+  the new subtitle. Check the Bazarr queue before submitting again.
 
-Run the targeted Linux tests against the Bazarr 1.6.3 runtime.
+## Downloads
 
-```sh
-docker run --rm --entrypoint sh -v "$PWD:/src" -w /src \
-  lscr.io/linuxserver/bazarr:1.6.3 -c \
-  '/lsiopy/bin/python -m pip install "pytest<9" && /lsiopy/bin/python -m pytest -q tests/bazarr/test_guarded_download.py tests/bazarr/test_provider_api_paths.py tests/bazarr/test_api_auth.py'
-```
+Use an approved movie or episode provider search. Pick the numeric
+candidate from the original response and submit a separate exact plan
+for the same item. The native provider reference stays in process memory.
+References expire after five minutes and do not survive restart.
+No additional search occurs during planning or verification.
 
-## Setup and API
+## Translation
 
-Set `BAZARR_GUARDED_DOWNLOAD=1` on the patched Bazarr process. This API
-requires a POSIX media mount with hard-link support and Bazarr configured to
-write language-tagged subtitles beside the video (`single_language` off,
-`subfolder: current`). Use the normal Bazarr API key and a single Bazarr
-process so search, preview and download share their candidate cache.
-
-1. Run the existing approved provider search for the movie or episode. Each
-   eligible result among the first 20 results includes a positive numeric
-   `guarded_candidate_id`. The candidate expires after five minutes and may
-   be evicted sooner if the bounded cache fills.
-2. Preview the selected candidate using
-   `GET /api/providers/movies/guarded?radarrid=N&candidateid=M` or
-   `GET /api/providers/episodes/guarded?episodeid=N&candidateid=M`. Preview
-   reads the candidate cache, indexed target and filesystem without a new
-   provider search. A successful response contains `id`, `candidateId`,
-   `provider`, `language`, `forced`, `hearingImpaired`, and `fingerprint`.
-3. Send `POST` to the same guarded route with a JSON body containing exactly
-   the numeric `radarrid` or `episodeid`, numeric `candidateid`, and preview
-   `fingerprint`. A successful response repeats the preview fields and adds
-   `status: "completed"` after file publication.
+Both translation actions use the Radarr movie ID or Sonarr episode ID.
+The server selects a single indexed, ordinary English SRT beside the
+video. It excludes forced and hearing-impaired sources, embedded tracks
+and ambiguous selections. It refuses an indexed Hungarian subtitle.
+The native request is `PATCH /api/subtitles` with action `translate`.
+Bazarr queues the work and sends subtitle text to the configured service.
+No separate Lingarr job ID is required. Retry is a fresh submission with
+a new review and may incur charges again.
 
 ## Limits
 
-- The cached choice binds the provider's original private handle, the current
-  path and video identity, the language profile, and the variant. A library
-  video may be a symlink with a visible target. The output directory must be
-  writable and unlinked. Provider handles and paths are never accepted as
-  guarded API inputs.
-- The guarded route checks for an existing same-language indexed subtitle or
-  recognizable local sidecar and blocks rather than replacing it. The final
-  SRT path is created atomically without overwriting an existing entry even
-  if another process gets there first. Cross-format checks happen before the
-  create-only publication and do not lock other Bazarr workflows.
-- A candidate can be used once. The operation calls its selected provider
-  once with no alternate provider or wrapper retry. Provider implementations
-  retain their own HTTP limits and may consume quota. Embedded and Whisper
-  extraction are outside this API. Each downloaded and rendered subtitle is
-  limited to 1 MiB and the final UTF-8 output must parse as non-empty SubRip.
-- The guard only installs the SRT file. Standard Bazarr indexing can discover
-  it afterwards. The guarded write does not run subtitle synchronization,
-  post-processing or notifications. A lost HTTP response leaves the outcome
-  unknown until the destination is inspected.
+The index is checked during planning and again before dispatch. It may
+be stale, and another writer can create a track after the check. Native
+Bazarr can overwrite that file. There is no atomic no-overwrite guarantee.
+
+An HTTP 204 means Bazarr accepted the request. It supplies no job ID.
+Use `action_verify` to check the index later. An observed subtitle cannot
+prove which job wrote it, its quality or whether translation is complete.
+Inspect Bazarr when the result is uncertain. Never infer failure from
+absence alone or automatically resubmit a timed-out request.

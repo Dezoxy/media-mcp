@@ -19,19 +19,32 @@ OPERATIONS = [CREATE, REVOKE, DOWNLOAD, DELETE, REPLACE]
 
 INVITATIONS = "/api/invitations"
 WIZARR_INVENTORY = [("GET", "/api/servers", {}), ("GET", "/api/libraries", {})]
-MOVIES = "/api/providers/movies/guarded"
-EPISODES = "/api/providers/episodes/guarded"
+MOVIES = "/api/providers/movies"
+EPISODES = "/api/providers/episodes"
+MOVIE_METADATA = "/api/movies"
+EPISODE_METADATA = "/api/episodes"
+SERIES_METADATA = "/api/series"
+PROVIDER_STATUS = "/api/providers"
+SEARCH_MOVIE = "bazarr_search_movie_subtitles"
+SEARCH_EPISODE = "bazarr_search_episode_subtitles"
+SUBTITLE_PAYLOAD = "synthetic-private-bazarr-serialized-choice"
+SUBTITLE_URL = "https://synthetic-bazarr-choice.example.test/private"
+SUBTITLE_PATH = "/synthetic-private/recovered-item.en.hi.srt"
+SUBTITLE_PROVIDER = "synthetic_provider"
+SUBTITLE_TITLE = "synthetic-private-bazarr-title"
+MOVIE_ID = 71
+SERIES_ID = 72
+EPISODE_ID = 73
 INVITATION_ORIGIN = "https://synthetic-invite.example.test"
 INVITATION_CODE = "AB12CD34EF"
 INVITATION_URL = f"{INVITATION_ORIGIN}/j/{INVITATION_CODE}"
 PROVIDER_KEYS = {
     "wizarr": "synthetic-wizarr-key",
-    "bazarr": "synthetic-guarded-bazarr-key",
+    "bazarr": "synthetic-bazarr-key",
     "recovery": "synthetic-guarded-recovery-key",
 }
 REVISION = "ab" * 32
 CHANGED_REVISION = "cd" * 32
-FINGERPRINT = "ef" * 32
 PRIVATE = "/synthetic-private/recovered-item.mkv"
 
 CREATE_SELECTION = {"target_id": 12, "library_id": 34}
@@ -57,6 +70,9 @@ class MediaActionRestricted(ActionServer):
         self.offline_verified = True
         self.metadata_verified = True
         self.override = {}
+        self.bazarr_media_path = PRIVATE
+        self.bazarr_subtitles = []
+        self.bazarr_download_missing_readback = False
         self.wizarr_server = {
             "id": 12, "name": "Synthetic Plex", "server_type": "plex", "verified": True,
             "server_url": "https://synthetic-private-plex.example.test",
@@ -89,7 +105,7 @@ class MediaActionRestricted(ActionServer):
         return (
             'approval = "chatgpt"\nreadiness_file = "ready.json"\n'
             f"execute_l3 = {json.dumps(OPERATIONS)}\n"
-            + self.config(OPERATIONS, **(settings if settings is not None else self.settings))
+            + self.config(OPERATIONS + [SEARCH_MOVIE, SEARCH_EPISODE], **(settings if settings is not None else self.settings))
         )
 
     def respond(self, service, request):
@@ -170,29 +186,63 @@ class MediaActionRestricted(ActionServer):
         return ProviderResponse(404, {"message": PRIVATE})
 
     def respond_bazarr(self, request):
-        evidence = {
-            "id": 71, "candidateId": 81, "provider": "synthetic_provider", "language": "en",
-            "forced": False, "hearingImpaired": True, "fingerprint": FINGERPRINT, "path": PRIVATE,
-        }
-        for path, target in ((MOVIES, "radarrid"), (EPISODES, "episodeid")):
-            body = {target: 71, "candidateid": 81}
-            if request.path != path:
-                continue
-            if request.method == "GET" and not request.body and request.query == {
-                key: [str(value)] for key, value in body.items()
-            }:
-                return ProviderResponse(200, evidence)
-            if request.method == "POST" and not request.query and request.json() == {
-                **body, "fingerprint": FINGERPRINT,
-            }:
-                return self.override.get(path) or ProviderResponse(200, {
-                    **evidence, "status": "completed",
-                })
+        if request.method == "GET" and not request.body:
+            if request.path == SERIES_METADATA and request.query == {"seriesid[]": [str(SERIES_ID)]}:
+                return ProviderResponse(200, {"data": [{
+                    "sonarrSeriesId": SERIES_ID, "tvdbId": 63, "profileId": 2,
+                }]})
+            if request.path == PROVIDER_STATUS and not request.query:
+                return ProviderResponse(200, {"data": [{
+                    "name": SUBTITLE_PROVIDER, "status": "Good", "retry": "-",
+                }]})
+        for path, metadata, target, target_id in (
+            (MOVIES, MOVIE_METADATA, "radarrid", MOVIE_ID),
+            (EPISODES, EPISODE_METADATA, "episodeid", EPISODE_ID),
+        ):
+            if request.method == "GET" and not request.body:
+                if request.path == metadata and request.query == {f"{target}[]": [str(target_id)]}:
+                    identity = {
+                        "radarrId": target_id, "profileId": 2, "imdbId": "tt0111161", "year": 2021,
+                    } if path == MOVIES else {
+                        "sonarrSeriesId": SERIES_ID, "sonarrEpisodeId": target_id,
+                        "season": 1, "episode": 2,
+                    }
+                    return ProviderResponse(200, {"data": [{
+                        **identity, "path": self.bazarr_media_path, "title": SUBTITLE_TITLE,
+                        "subtitles": self.bazarr_subtitles,
+                        "missing_subtitles": [{"code2": "en", "hi": True, "forced": False}],
+                    }]})
+                if request.path == path and request.query == {target: [str(target_id)]}:
+                    return ProviderResponse(200, {"data": [{
+                        "provider": SUBTITLE_PROVIDER, "subtitle": SUBTITLE_PAYLOAD,
+                        "language": "en", "forced": "False", "hearing_impaired": "True",
+                        "original_format": "False", "url": SUBTITLE_URL,
+                    }]})
+            if request.method == "POST" and request.path == path and not request.query:
+                if request.json() == self.bazarr_post_body(target, target_id):
+                    if not self.bazarr_download_missing_readback:
+                        self.bazarr_subtitles = [self.bazarr_destination()]
+                    return ProviderResponse(204, None)
         return ProviderResponse(404, {"message": PRIVATE})
+
+    @staticmethod
+    def bazarr_post_body(target, target_id):
+        body = {
+            target: target_id, "hi": "True", "forced": "False", "original_format": "False",
+            "provider": SUBTITLE_PROVIDER, "subtitle": SUBTITLE_PAYLOAD,
+        }
+        if target == "episodeid":
+            body["seriesid"] = SERIES_ID
+        return body
+
+    @staticmethod
+    def bazarr_destination():
+        return {"code2": "en", "code3": "eng", "hi": True, "forced": False, "path": SUBTITLE_PATH}
 
     def assert_private(self, wire, *, delivered=False):
         for marker in (
-            ACTION_TOKEN, *PROVIDER_KEYS.values(), REVISION, CHANGED_REVISION, FINGERPRINT, PRIVATE,
+            ACTION_TOKEN, *PROVIDER_KEYS.values(), REVISION, CHANGED_REVISION, PRIVATE,
+            SUBTITLE_PAYLOAD, SUBTITLE_URL, SUBTITLE_PATH, SUBTITLE_TITLE,
             self.wizarr_server["server_url"],
             *(provider.url for provider in self.providers.values()),
         ):
@@ -264,26 +314,116 @@ class MediaActionRestricted(ActionServer):
         ])
         self.assert_journal_private()
 
-    def test_subtitle_download_pins_exact_candidate_and_namespace(self):
+    def search_subtitles(self, tool, target_id):
+        search = self.report(tool, {"target_id": target_id})
+        self.assertEqual((search["state"], search["risk"]), ("pending", "L2"))
+        result = self.report(CONFIRM, {"plan_id": search["plan_id"], "review": search["review"]})
+        self.assertEqual((result["state"], result["result"]), (
+            "verified", "subtitle_search_candidates_found",
+        ))
+        candidates = result["delivery"]["candidates"]
+        self.assertEqual(len(candidates), 1)
+        self.assertIsInstance(candidates[0]["candidate_id"], int)
+        self.assertGreater(candidates[0]["candidate_id"], 0)
+        for status_tool in ("action_status", "action_verify", "action_follow_up"):
+            response = self.report(status_tool, {"plan_id": search["plan_id"]})
+            self.assertNotIn("delivery", response)
+        return candidates[0]["candidate_id"]
+
+    def test_movie_download_pins_exact_candidate(self):
+        self.check_download("movie", SEARCH_MOVIE, MOVIES, MOVIE_METADATA, "radarrid", MOVIE_ID)
+
+    def test_episode_download_pins_exact_candidate(self):
+        self.check_download("episode", SEARCH_EPISODE, EPISODES, EPISODE_METADATA, "episodeid", EPISODE_ID)
+
+    def check_download(self, kind, search_tool, path, metadata, target, target_id):
         self.start(self.actions_config())
         commands = []
-        for kind, path, target in (("movie", MOVIES, "radarrid"), ("episode", EPISODES, "episodeid")):
-            with self.subTest(kind=kind):
-                plan = self.plan(DOWNLOAD, {"target_id": 71, "media_type": kind, "candidate_id": 81})
-                self.assertEqual(plan["review"]["scope"], {
-                    "media_type": kind, "candidate_id": 81, "language": "en",
-                    "forced": False, "hearing_impaired": True, "overwrite": False,
-                })
-                query = {target: ["71"], "candidateid": ["81"]}
-                commands.append(("GET", path, query))
-                self.assert_requests("bazarr", commands)
-                self.assertEqual(self.report(CONFIRM, plan)["state"], "verified")
-                self.report(CONFIRM, plan, denied=True)
-                commands.extend([
-                    ("GET", path, query),
-                    ("POST", path, {target: 71, "candidateid": 81, "fingerprint": FINGERPRINT}),
-                ])
-                self.assert_requests("bazarr", commands)
+        self.bazarr_subtitles = []
+        reads = [("GET", metadata, {f"{target}[]": [str(target_id)]})]
+        if kind == "episode":
+            reads.append(("GET", SERIES_METADATA, {"seriesid[]": [str(SERIES_ID)]}))
+        preflight = reads + [("GET", PROVIDER_STATUS, {})]
+        candidate_id = self.search_subtitles(search_tool, target_id)
+        commands.extend(preflight * 2 + [("GET", path, {target: [str(target_id)]})])
+        self.assert_requests("bazarr", commands)
+
+        plan = self.plan(DOWNLOAD, {
+            "target_id": target_id, "media_type": kind, "candidate_id": candidate_id,
+        })
+        scope = plan["review"]["scope"]
+        self.assertEqual(scope["candidate_id"], candidate_id)
+        self.assertEqual(scope["language"], "en")
+        self.assertEqual(scope["media_type"], kind)
+        self.assertIs(scope["forced"], False)
+        self.assertIs(scope["hearing_impaired"], True)
+        commands.extend(preflight)
+        self.assert_requests("bazarr", commands)
+
+        accepted = self.report(CONFIRM, plan)
+        self.assertEqual((accepted["state"], accepted["result"]), (
+            "accepted", "subtitle_download_accepted",
+        ))
+        self.report(CONFIRM, plan, denied=True)
+        commands.extend(preflight + [("POST", path, self.bazarr_post_body(target, target_id))])
+        self.assert_requests("bazarr", commands)
+
+        verified = self.report("action_verify", {"plan_id": plan["plan_id"]})
+        self.assertEqual((verified["state"], verified["result"]), (
+            "verified", "matching_subtitle_indexed",
+        ))
+        commands.extend(reads)
+        self.assert_requests("bazarr", commands)
+
+        self.assert_journal_private()
+        self.assert_private(self.stop())
+        self.start(self.actions_config())
+        self.report(CONFIRM, plan, denied=True)
+        self.assert_requests("bazarr", commands)
+
+    def test_download_blocks_stale_target(self):
+        self.check_conflict("target_path")
+
+    def test_download_blocks_existing_destination(self):
+        self.check_conflict("existing_destination")
+
+    def check_conflict(self, conflict):
+        self.start(self.actions_config())
+        self.bazarr_media_path = PRIVATE
+        self.bazarr_subtitles = []
+        selection = {
+            "target_id": MOVIE_ID, "media_type": "movie",
+            "candidate_id": self.search_subtitles(SEARCH_MOVIE, MOVIE_ID),
+        }
+        plan = self.plan(DOWNLOAD, selection)
+        if conflict == "target_path":
+            self.bazarr_media_path += ".changed"
+        else:
+            self.bazarr_subtitles = [self.bazarr_destination()]
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "stale")
+        self.report(CONFIRM, plan, denied=True)
+        self.report(DOWNLOAD, selection, denied=True)
+        self.assertEqual([
+            request.method for request in self.providers["bazarr"].requests
+            if request.method != "GET"
+        ], [])
+        self.assert_journal_private()
+
+    def test_subtitle_download_does_not_retry_without_matching_readback(self):
+        self.start(self.actions_config())
+        self.bazarr_download_missing_readback = True
+        plan = self.plan(DOWNLOAD, {
+            "target_id": MOVIE_ID, "media_type": "movie",
+            "candidate_id": self.search_subtitles(SEARCH_MOVIE, MOVIE_ID),
+        })
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "accepted")
+        verified = self.report("action_verify", {"plan_id": plan["plan_id"]})
+        self.assertNotEqual(verified["state"], "verified")
+        self.report(CONFIRM, plan, denied=True)
+        posts = [request for request in self.providers["bazarr"].requests if request.method == "POST"]
+        self.assertEqual([(request.path, request.query, request.json()) for request in posts], [
+            (MOVIES, {}, self.bazarr_post_body("radarrid", MOVIE_ID)),
+        ])
         self.assert_journal_private()
 
     def test_exact_recovery_commands_and_stale_or_replayed_review(self):

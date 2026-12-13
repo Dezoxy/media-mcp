@@ -5,6 +5,7 @@ mod advisory;
 mod arr;
 mod cancel;
 mod client;
+mod download;
 mod engine;
 mod followup;
 mod guarded;
@@ -18,6 +19,7 @@ mod readiness;
 mod restricted;
 mod seerr;
 mod subtitles;
+mod translation;
 mod wizarr;
 
 use engine::Engine;

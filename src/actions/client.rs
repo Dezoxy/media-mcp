@@ -195,20 +195,8 @@ impl Provider {
                 .header("Accept", "application/json")
         } else {
             let request = request.header("X-Api-Key", key);
-            let request = if self.service == "recovery" {
+            if self.service == "recovery" {
                 request.timeout(Duration::from_secs(12))
-            } else if self.service == "bazarr" && path.ends_with("/guarded") {
-                request.timeout(Duration::from_secs(65))
-            } else {
-                request
-            };
-            if self.service == "lingarr"
-                && matches!(
-                    path,
-                    "/api/GuardedTranslation/start" | "/api/GuardedTranslation/retry"
-                )
-            {
-                request.timeout(Duration::from_secs(80))
             } else {
                 request
             }

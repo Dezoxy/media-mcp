@@ -1,4 +1,4 @@
-"""Exercise guarded provider previews and exact writes using synthetic imports."""
+"""Exercise guarded Flodni writes and native Bazarr translations."""
 
 import json
 import time
@@ -19,12 +19,12 @@ FILE_OPS = {WARM: "retry-warmup", EVICT: "evict-cache", REPAIR: "repair"}
 FILE_STATES = {"retry-warmup": "queued", "evict-cache": "evicted", "repair": "repaired"}
 MOVIE = {"target_id": 12, "media_type": "movie"}
 EPISODE = {"target_id": 19, "media_type": "episode"}
-RETRY_ARGS = {"target_id": 20}
 FLODNI = "/api/library/file-action"
-LINGARR = "/api/GuardedTranslation"
-LINGARR_KEY = "synthetic-guarded-lingarr-key"
+BAZARR_KEY = "synthetic-guarded-bazarr-key"
+VIDEO_PATH = f"{PRIVATE_ROOT}/Test.mkv"
+SOURCE_PATH = f"{PRIVATE_ROOT}/Test.en.srt"
+TARGET_PATH = f"{PRIVATE_ROOT}/Test.hu.srt"
 PREVIEW_ID = "c" * 64
-FINGERPRINT = "d" * 64
 CONFIRM = "action_confirm_execute"
 
 
@@ -35,13 +35,14 @@ class MediaActionGuarded(ActionServer):
         self.sonarr = ArrImport(self, "sonarr", "episode", 19, 22, MOVIE_HASH, MOVIE_FILE)
         self.file = stub(MOVIE_HASH, "movies", MOVIE_FILE, 1)
         self.file_preview_id = PREVIEW_ID
-        self.trans_fingerprint = FINGERPRINT
-        self.model = "test-model"
+        self.subtitles = [{
+            "id": 7, "code2": "en", "path": SOURCE_PATH, "forced": False, "hi": False, "file_size": 100,
+        }]
         self.eligible = True
         self.flodni_override = None
-        self.lingarr_override = None
+        self.bazarr_override = None
         self.flodni = self.mock_provider(self.respond_flodni)
-        self.lingarr = self.mock_provider(self.respond_lingarr)
+        self.bazarr = self.mock_provider(self.respond_bazarr)
         (self.home / "ready.json").write_text(json.dumps({
             "observed_at": int(time.time()), "playback_idle": True,
             "storage_healthy": True, "maintenance_clear": True,
@@ -53,7 +54,7 @@ class MediaActionGuarded(ActionServer):
             + self.config(
                 OPERATIONS, radarr=self.movie.settings, sonarr=self.sonarr.settings,
                 flodni={"url": self.flodni.url, "api_key_file": self.secret_file("flodni.key", FLODNI_KEY)},
-                lingarr={"url": self.lingarr.url, "api_key_file": self.secret_file("lingarr.key", LINGARR_KEY)},
+                bazarr={"url": self.bazarr.url, "api_key_file": self.secret_file("bazarr.key", BAZARR_KEY)},
             )
         )
 
@@ -92,31 +93,38 @@ class MediaActionGuarded(ActionServer):
                 })
         return ProviderResponse(404, {"message": PRIVATE})
 
-    def respond_lingarr(self, req):
-        if req.headers.get("x-api-key") != LINGARR_KEY or req.method != "POST" or req.query:
+    def respond_bazarr(self, req):
+        if req.headers.get("x-api-key") != BAZARR_KEY:
             return ProviderResponse(401, {})
-        data = req.json()
-        for action, expected in (
-            ("start", {"id": 19, "mediaType": "Episode"}), ("retry", {"id": 20}),
-        ):
-            report = {
-                "id": expected["id"], "mediaType": "Episode",
-                "provider": "openai", "model": self.model,
-                "sourceLanguage": "en", "targetLanguage": "hu", "fingerprint": self.trans_fingerprint,
-            }
-            if req.path == f"{LINGARR}/{action}/preview" and data == expected:
-                return ProviderResponse(200, report)
-            if req.path == f"{LINGARR}/{action}" and data == {
-                **expected, "fingerprint": self.trans_fingerprint,
-            }:
-                return self.lingarr_override or ProviderResponse(200, {**report, "status": "completed"})
+        for args, key in ((EPISODE, "sonarrEpisodeId"), (MOVIE, "radarrId")):
+            method, path, query, _ = self.media_read(args)
+            if (req.method, req.path, req.query) == (method, path, query):
+                return ProviderResponse(200, {
+                    "data": [{key: args["target_id"], "path": VIDEO_PATH, "subtitles": self.subtitles}],
+                })
+        if req.method == "PATCH" and req.path == "/api/subtitles" and not req.query:
+            if req.json() in (self.translation_body(EPISODE), self.translation_body(MOVIE)):
+                return self.bazarr_override or ProviderResponse(204, None)
         return ProviderResponse(404, {"message": PRIVATE})
+
+    def translation_body(self, args):
+        return {
+            "action": "translate", "language": "hu", "path": SOURCE_PATH, "type": args["media_type"],
+            "id": args["target_id"], "forced": "False", "hi": "False", "original_format": "False",
+        }
+
+    def assert_bazarr_requests(self, expected):
+        self.assertEqual(
+            [(r.method, r.path, r.query, r.json() if r.body else None) for r in self.bazarr.requests],
+            expected,
+        )
+        self.assert_private_journal()
 
     def assert_private(self, wire):
         for marker in (
-            ACTION_TOKEN, FLODNI_KEY, LINGARR_KEY, self.movie.key, self.sonarr.key, PRIVATE,
-            PRIVATE_ROOT, MOVIE_FILE, MOVIE_HASH, PREVIEW_ID, FINGERPRINT,
-            self.flodni.url, self.lingarr.url,
+            ACTION_TOKEN, FLODNI_KEY, BAZARR_KEY, self.movie.key, PRIVATE,
+            PRIVATE_ROOT, MOVIE_FILE, MOVIE_HASH, PREVIEW_ID,
+            self.flodni.url, self.bazarr.url,
         ):
             self.assertNotIn(marker, wire)
 
@@ -138,6 +146,9 @@ class MediaActionGuarded(ActionServer):
             [(r.path, r.json()) for r in provider.requests if r.method == "POST"],
             expected,
         )
+        self.assert_private_journal()
+
+    def assert_private_journal(self):
         for path in self.state.glob("actions.sqlite3*"):
             self.assert_private(path.read_bytes().decode(errors="ignore"))
 
@@ -167,35 +178,62 @@ class MediaActionGuarded(ActionServer):
                 ]
                 self.assert_posts(self.flodni, expected)
 
-    def test_exact_openai_translation_start_and_retry(self):
-        expected = []
-        for operation, args, action, body in (
-            (TRANSLATE, EPISODE, "start", {"id": 19, "mediaType": "Episode"}),
-            (RETRY, RETRY_ARGS, "retry", {"id": 20}),
-        ):
-            with self.subTest(operation=operation):
+    def media_read(self, args=EPISODE):
+        path, key = ("/api/episodes", "episodeid[]") if args == EPISODE else ("/api/movies", "radarrid[]")
+        return ("GET", path, {key: [str(args["target_id"])]}, None)
+
+    def translation_write(self, args=EPISODE):
+        return ("PATCH", "/api/subtitles", {}, self.translation_body(args))
+
+    def hungarian_subtitle(self, *, size=100):
+        return {
+            "id": 8, "code2": "hu", "path": TARGET_PATH, "forced": False, "hi": False, "file_size": size,
+        }
+
+    def test_native_translation_start_and_retry_are_verified_asynchronously(self):
+        for operation, args in ((TRANSLATE, EPISODE), (RETRY, MOVIE)):
+            with self.subTest(operation=operation, media_type=args["media_type"]):
+                self.bazarr.requests.clear()
+                del self.subtitles[1:]
                 plan = self.plan(operation, args)
                 self.assertEqual(plan["review"]["scope"], {
-                    "media_type": "episode", "source_language": "en", "target_language": "hu",
-                    "provider": "openai", "per_job_cost_cap": False, "overwrite": False,
+                    "media_type": args["media_type"], "source_language": "en", "target_language": "hu",
+                    "provider": "bazarr", "per_job_cost_cap": False,
+                    "overwrite_protection": "preflight_only", "retry": operation == RETRY,
                 })
-                expected.append((f"{LINGARR}/{action}/preview", body))
-                self.assert_posts(self.lingarr, expected)
-                self.assertEqual(self.report(CONFIRM, plan)["state"], "verified")
+                read = self.media_read(args)
+                self.assert_bazarr_requests([read])
+                self.assertEqual(self.report(CONFIRM, plan)["state"], "accepted")
                 self.report(CONFIRM, plan, denied=True)
-                expected += [
-                    (f"{LINGARR}/{action}/preview", body),
-                    (f"{LINGARR}/{action}", {**body, "fingerprint": FINGERPRINT}),
-                ]
-                self.assert_posts(self.lingarr, expected)
+                expected = [read, read, self.translation_write(args)]
+                self.assert_bazarr_requests(expected)
+                verify = {"plan_id": plan["plan_id"]}
+                self.assertEqual(self.report("action_verify", verify)["state"], "accepted")
+                self.subtitles.append(self.hungarian_subtitle(size=0))
+                self.assertEqual(self.report("action_verify", verify)["state"], "accepted")
+                self.subtitles[-1] = self.hungarian_subtitle()
+                self.assertEqual(self.report("action_verify", verify)["state"], "verified")
+                self.assert_bazarr_requests(expected + [read] * 3)
 
-    def test_model_change_invalidates_review_even_if_fingerprint_is_reused(self):
+    def test_changed_translation_source_invalidates_review(self):
         plan = self.plan(TRANSLATE, EPISODE)
-        self.model = "changed-model"
+        self.subtitles[0]["id"] = 17
         self.assertEqual(self.report(CONFIRM, plan)["state"], "stale")
-        self.assert_posts(self.lingarr, [
-            (f"{LINGARR}/start/preview", {"id": 19, "mediaType": "Episode"})
-        ] * 2)
+        self.assert_bazarr_requests([self.media_read()] * 2)
+
+    def test_translation_rejects_missing_ambiguous_or_excluded_source_and_existing_target(self):
+        source = self.subtitles[0]
+        for subtitles in (
+            [],
+            [source, {**source, "id": 9, "path": f"{PRIVATE_ROOT}/Test.eng.srt"}],
+            [{**source, "path": None}],
+            [source, self.hungarian_subtitle()],
+        ):
+            with self.subTest(subtitles=subtitles):
+                self.subtitles = subtitles
+                self.bazarr.requests.clear()
+                self.report(TRANSLATE, EPISODE, denied=True)
+                self.assert_bazarr_requests([self.media_read()])
 
     def test_changed_previews_and_ineligible_file_never_dispatch(self):
         warm = self.plan(WARM, MOVIE)
@@ -208,22 +246,6 @@ class MediaActionGuarded(ActionServer):
             for action in ("retry-warmup", "retry-warmup", "repair")
         ])
 
-        retry = self.plan(RETRY, RETRY_ARGS)
-        self.trans_fingerprint = "f" * 64
-        self.assertEqual(self.report(CONFIRM, retry)["state"], "stale")
-        self.assert_posts(self.lingarr, [(f"{LINGARR}/retry/preview", {"id": 20})] * 2)
-
-    def test_different_model_in_completed_receipt_stays_unknown(self):
-        plan = self.plan(TRANSLATE, EPISODE)
-        self.lingarr_override = ProviderResponse(200, {
-            "id": 19, "mediaType": "Episode", "status": "completed",
-            "sourceLanguage": "en", "targetLanguage": "hu", "fingerprint": FINGERPRINT,
-            "provider": "openai", "model": "changed-model",
-        })
-        self.assertEqual(self.report(CONFIRM, plan)["state"], "unknown")
-        self.report(CONFIRM, plan, denied=True)
-        self.assertEqual(sum(r.path == f"{LINGARR}/start" for r in self.lingarr.requests), 1)
-
     def test_incomplete_receipts_stay_unknown_without_replay_or_fallback(self):
         repair = self.plan(REPAIR, MOVIE)
         self.flodni_override = ProviderResponse(200, {
@@ -231,7 +253,7 @@ class MediaActionGuarded(ActionServer):
             "status": "repaired", "replacement_file_index": 3,
         })
         translation = self.plan(TRANSLATE, EPISODE)
-        self.lingarr_override = ProviderResponse(503, {"message": PRIVATE})
+        self.bazarr_override = ProviderResponse(503, {"message": PRIVATE})
         for plan in (repair, translation):
             self.assertEqual(self.report(CONFIRM, plan)["state"], "unknown")
             self.assertEqual(self.report("action_verify", {"plan_id": plan["plan_id"]})["state"], "unknown")
@@ -239,7 +261,6 @@ class MediaActionGuarded(ActionServer):
         self.assert_posts(self.flodni, [
             (f"{FLODNI}/preview", {**self.file_body(), "action": "repair"}),
         ] * 2 + [(f"{FLODNI}/repair", {**self.file_body(), "preview_id": PREVIEW_ID})])
-        start = {"id": 19, "mediaType": "Episode"}
-        self.assert_posts(self.lingarr, [
-            (f"{LINGARR}/start/preview", start),
-        ] * 2 + [(f"{LINGARR}/start", {**start, "fingerprint": FINGERPRINT})])
+        reads = [self.media_read()] * 2
+        expected = reads + [self.translation_write()]
+        self.assert_bazarr_requests(expected)
