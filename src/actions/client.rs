@@ -17,6 +17,8 @@ use super::Result;
 pub(super) struct ProviderSettings {
     url: String,
     api_key_file: PathBuf,
+    quality_profile_id: Option<i32>,
+    root_folder_id: Option<i32>,
 }
 
 // Never log this object, its requests, or upstream errors.
@@ -24,10 +26,23 @@ pub(super) struct Provider {
     pub url: String,
     pub token: String,
     client: Client,
+    defaults: Option<(i64, i64)>,
 }
 
 impl Provider {
-    pub fn new(base: &Path, config: ProviderSettings) -> Result<Self> {
+    pub fn defaults(&self) -> Result<(i64, i64)> {
+        self.defaults
+            .ok_or("provider has no configured add defaults")
+    }
+
+    pub fn new(base: &Path, config: ProviderSettings, adds: bool) -> Result<Self> {
+        let defaults = match (adds, config.quality_profile_id, config.root_folder_id) {
+            (false, None, None) => None,
+            (true, Some(quality), Some(root)) if quality > 0 && root > 0 => {
+                Some((quality.into(), root.into()))
+            }
+            _ => return Err("positive profile and root IDs are required only for add operations"),
+        };
         crate::config::validate_origin(&config.url)?;
         let token = crate::config::read_token(&base.join(config.api_key_file))?;
         let client = Client::builder()
@@ -42,6 +57,7 @@ impl Provider {
             url: config.url.trim_end_matches('/').to_owned(),
             token,
             client,
+            defaults,
         })
     }
 

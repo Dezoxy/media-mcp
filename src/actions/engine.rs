@@ -76,7 +76,10 @@ impl Engine {
         policy.update(b"media-actions-v1");
         policy.update(Sha256::digest(config.as_bytes()));
         for (name, settings) in settings.providers {
-            let client = Provider::new(base, settings)?;
+            let adds = allowed
+                .iter()
+                .any(|op| op.provider() == name && matches!(op, Op::SeriesAdd | Op::MovieAdd));
+            let client = Provider::new(base, settings, adds)?;
             policy.update(Sha256::digest(client.token.as_bytes()));
             providers.insert(name, client);
         }
@@ -226,12 +229,17 @@ impl Engine {
         }
     }
 
-    async fn recheck(&self, record: &Record) -> Result<Prepared> {
-        let prepared = record.spec.prepare(self).await?;
-        if self.binding(record.spec, &prepared)? != record.binding || prepared.scope != record.scope
+    pub fn check_binding(&self, record: &Record, prepared: &Prepared) -> Result<()> {
+        if self.binding(record.spec, prepared)? != record.binding || prepared.scope != record.scope
         {
             return Err("approval evidence changed");
         }
+        Ok(())
+    }
+
+    async fn recheck(&self, record: &Record) -> Result<Prepared> {
+        let prepared = record.spec.prepare(self).await?;
+        self.check_binding(record, &prepared)?;
         self.check_readiness(record.spec.op)?;
         Ok(prepared)
     }
