@@ -191,7 +191,7 @@ class MediaIntegrations(MediaMcpProcess):
         self.start_with_environment()
         definitions = self.request("tools/list", {})["tools"]
         self.assertEqual({tool["name"] for tool in definitions}, TOOLS | GRAFANA_TOOLS | {
-            "sonarr_missing", "sonarr_queue", "sonarr_history", "sonarr_episode",
+            "sonarr_missing", "sonarr_queue", "sonarr_history", "sonarr_episode", "media_trace_episode",
         })
         for tool in definitions:
             self.assertTrue(tool["annotations"]["readOnlyHint"])

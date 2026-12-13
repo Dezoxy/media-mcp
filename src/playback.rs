@@ -82,6 +82,67 @@ pub async fn plex_search(
     title: &str,
     page: NonZeroU16,
 ) -> Result<Value> {
+    let result = search(registry, kind, title, page).await?;
+    let items = result
+        .items
+        .into_iter()
+        .map(|item| item.fields)
+        .collect::<Vec<_>>();
+    Ok(json!({"page":page,"total":result.total,"has_more":result.more,"items":items}))
+}
+
+// Keep Plex's internal identifier separate from all serializable fields.
+pub struct Candidate {
+    pub fields: Value,
+    guid: Option<String>,
+}
+
+impl Candidate {
+    fn new(row: &Value) -> Self {
+        Self {
+            fields: plex_item_fields(row),
+            guid: row["guid"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 256)
+                .map(str::to_owned),
+        }
+    }
+}
+
+struct SearchPage {
+    total: Option<u64>,
+    more: Option<bool>,
+    items: Vec<Candidate>,
+}
+
+pub async fn candidate(
+    registry: &Registry,
+    kind: Kind,
+    title: &str,
+    external: u32,
+) -> Result<Candidate> {
+    let field = match kind {
+        Kind::Movie => "tmdb_id",
+        Kind::Show => "tvdb_id",
+    };
+    let page = search(registry, kind, title, NonZeroU16::MIN).await?;
+    let mut matched = page
+        .items
+        .into_iter()
+        .filter(|row| row.fields[field] == external);
+    let first = matched.next().ok_or("not_in_sample")?;
+    if matched.next().is_some() {
+        return Err("ambiguous_match");
+    }
+    Ok(first)
+}
+
+async fn search(
+    registry: &Registry,
+    kind: Kind,
+    title: &str,
+    page: NonZeroU16,
+) -> Result<SearchPage> {
     let (code, expected) = match kind {
         Kind::Movie => ("1", "movie"),
         Kind::Show => ("2", "show"),
@@ -115,9 +176,9 @@ pub async fn plex_search(
             .get("offset")
             .is_some_and(|v| number(v) != Some(start))
         || (start > 0 && !rows.is_empty() && container.get("offset").is_none())
-        || rows
-            .iter()
-            .any(|row| row["type"] != expected || number(&row["ratingKey"]).is_none())
+        || rows.iter().any(|row| {
+            row["type"] != expected || number(&row["ratingKey"]).is_none_or(|key| key == 0)
+        })
         || (!rows.is_empty() && total.is_some_and(|n| n < end))
     {
         return Err(INVALID);
@@ -127,19 +188,83 @@ pub async fn plex_search(
     let more = total
         .map(|n| end < n)
         .or_else(|| rows.is_empty().then_some(false));
-    let items = rows.iter().map(plex_item_fields).collect::<Vec<_>>();
-    Ok(json!({"page":page,"total":total,"has_more": more,"items":items}))
+    Ok(SearchPage {
+        total,
+        more,
+        items: rows.iter().map(Candidate::new).collect(),
+    })
 }
 
 fn external_id(item: &Value, scheme: &str) -> Option<u32> {
-    item["Guid"].as_array()?.iter().find_map(|guid| {
+    let mut ids = item["Guid"].as_array()?.iter().filter_map(|guid| {
         guid["id"]
             .as_str()?
             .strip_prefix(scheme)?
             .parse()
             .ok()
             .filter(|id| *id != 0)
-    })
+    });
+    let first = ids.next()?;
+    ids.all(|id| id == first).then_some(first)
+}
+
+/// Plex episode numbering can differ from Sonarr, even for an exact show.
+/// Only corroborate playback when both the parent key and episode GUID agree.
+pub async fn episode_by_number(
+    registry: &Registry,
+    show_key: u64,
+    season: u16,
+    episode: u16,
+    expected_tvdb_id: u64,
+) -> Result<Candidate> {
+    let response = registry
+        .read(
+            "plex",
+            "/library/all",
+            &[
+                ("type", "4"),
+                ("show.id", &show_key.to_string()),
+                ("season.index", &season.to_string()),
+                ("episode.index", &episode.to_string()),
+                ("X-Plex-Container-Start", "0"),
+                ("X-Plex-Container-Size", "10"),
+                ("includeGuids", "1"),
+            ],
+        )
+        .await?;
+    let container = &response["MediaContainer"];
+    let rows = plex_metadata(&response)?;
+    if container
+        .get("offset")
+        .is_some_and(|v| number(v) != Some(0))
+    {
+        return Err(INVALID);
+    }
+    if container
+        .get("totalSize")
+        .is_some_and(|v| number(v) != Some(rows.len() as u64))
+    {
+        return Err("unverified");
+    }
+    let candidate = match rows {
+        [] => return Err("not_in_sample"),
+        [row] => Candidate::new(row),
+        _ => return Err("ambiguous_match"),
+    };
+    let item = &candidate.fields;
+    if item["media_type"] != "episode"
+        || item["grandparent_rating_key"] != show_key
+        || item["season_number"] != season
+        || item["episode_number"] != episode
+        || !number(&item["rating_key"]).is_some_and(|key| key > 0)
+    {
+        return Err("unverified");
+    }
+    match number(&item["tvdb_id"]) {
+        Some(id) if id == expected_tvdb_id => Ok(candidate),
+        Some(_) => Err("identity_conflict"),
+        None => Err("unverified"),
+    }
 }
 
 pub async fn plex_sessions(registry: &Registry) -> Result<Value> {
@@ -155,15 +280,66 @@ pub async fn tautulli_activity(registry: &Registry) -> Result<Value> {
 }
 
 pub async fn tautulli_history(registry: &Registry) -> Result<Value> {
+    summarize_tautulli_history(&history_response(registry).await?)
+}
+
+async fn history_response(registry: &Registry) -> Result<Value> {
     let length = HISTORY_LIMIT.to_string();
-    let response = registry
+    registry
         .read(
             "tautulli",
             "/api/v2",
             &[("cmd", "get_history"), ("length", &length)],
         )
-        .await?;
+        .await
+}
+
+// Plex rating keys are local to one server. Never attribute a viewer from
+// a different server's history to a Plex item with the same numeric key.
+pub async fn verified_history(registry: &Registry, item: &Candidate) -> Result<Value> {
+    if !registry.enabled("tautulli") {
+        return Err("disabled");
+    }
+    let guid = item.guid.as_deref().ok_or("unverified")?;
+    let (plex, tautulli) = tokio::try_join!(
+        registry.read("plex", "/", &[]),
+        registry.read("tautulli", "/api/v2", &[("cmd", "get_server_identity")]),
+    )?;
+    let connected = tautulli_data(&tautulli)?;
+    let plex_id = machine_id(&plex["MediaContainer"]["machineIdentifier"])?;
+    let monitored_id = machine_id(&connected["machine_identifier"])?;
+    if plex_id != monitored_id {
+        return Err("identity_conflict");
+    }
+    // History can predate a server migration. A reused key must not join
+    // records whose private Plex item GUID disagrees.
+    let response = history_response(registry).await?;
+    let rows = tautulli_data(&response)?["data"]
+        .as_array()
+        .ok_or(INVALID)?;
+    for row in rows.iter().take(HISTORY_LIMIT) {
+        if number(&row["rating_key"]) == number(&item.fields["rating_key"])
+            && row["media_type"] == item.fields["media_type"]
+        {
+            match row["guid"].as_str() {
+                None | Some("") => return Err("unverified"),
+                Some(id) if id != guid => return Err("identity_conflict"),
+                _ => (),
+            }
+        }
+    }
     summarize_tautulli_history(&response)
+}
+
+fn machine_id(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| {
+            (12..=128).contains(&s.len())
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+        .ok_or("unverified")
 }
 
 pub async fn plex_item(registry: &Registry, rating_key: u32) -> Result<Value> {

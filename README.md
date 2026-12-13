@@ -159,6 +159,52 @@ Use the TVDB series or TMDB movie ID from `plex_search` when available.
 A missing file can be expected for an unaired or unmonitored item.
 A recorded file does not establish that its contents are playable.
 
+### Trace a movie or episode
+
+| Tool | Example arguments | Required service |
+|---|---|---|
+| `media_trace_movie` | `{"tmdb_id":520}` | Radarr |
+| `media_trace_episode` | `{"tvdb_id":420,"season":0,"episode":3}` | Sonarr |
+
+Start with the movie's TMDB ID or a show's TVDB ID and Sonarr numbering.
+Each section has a `status` and successful sections include `data`.
+Unavailable sources and identity conflicts set `partial` while preserving
+other results. A disabled optional service does not make the result partial.
+The readings are taken at different times. Consult each section even when
+`partial` is false.
+
+- **Library and subtitles.** Check `library.data.found`, monitoring and
+  `has_file`. Configure Bazarr for the same library managers. After a
+  local ID match, verify the numeric part of the IMDb ID for movies
+  (`imdb_number`) or the parent series ID, TVDB ID and numbering for TV.
+  A library miss skips dependent reads.
+- **Requests and queue.** Inspect the first ten recent Seerr requests and
+  the first ten queue entries. Check the full season list on each sampled
+  TV request and return only matches for the requested season.
+  An empty sample cannot rule out an older request or a later queue entry.
+- **Import and Flodni.** Compare up to ten import events against the exact
+  item and current file ID. Compare that import privately with open and
+  up to 25 recent closed Flodni sessions. Require the complete download
+  identifier, the exact original filename and one consistent positive file
+  index among matching observations. An observed match cannot verify the
+  current link target or playback. No matching session means unknown.
+- **Plex and Tautulli.** Send the library title to the configured Plex
+  server to find up to ten candidates. Require a unique matching external
+  ID in that sample. For an episode, also check the show key, numbering
+  and the episode's own TVDB ID. A conflict skips playback reads.
+  Match the resulting Plex key and media type against up to 20 Plex
+  sessions and ten recent Tautulli records. Before fetching history,
+  compare the Plex and Tautulli server identities privately. A missing
+  or conflicting server identity prevents the history lookup. Check the
+  private item GUID of matching history rows to catch reused keys after a
+  migration. Matched records can include viewer display names.
+- **Service metrics.** Prometheus estimates cover all monitored instances.
+  They do not establish which title, if any, caused a stall.
+
+Filtered lists return at most three matches and identify how many entries
+were inspected. The traces never fetch media, probe swarms, trigger a
+library scan or request a full torrent report.
+
 ### Indexers and downloads
 
 | Tool | Purpose |

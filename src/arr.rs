@@ -111,6 +111,7 @@ pub async fn episode(
     };
     id(&item["id"]).ok_or(INVALID)?;
     let mut report = sonarr_item(item, item, series, List::Missing);
+    report["episode_tvdb_id"] = json!(id(&item["tvdbId"]));
     report["found"] = json!(true);
     Ok(report)
 }
@@ -131,6 +132,7 @@ pub async fn movie(registry: &Registry, tmdb_id: u32) -> Result<Value> {
     };
     id(&item["id"]).ok_or(INVALID)?;
     let mut report = radarr_item(item, item, List::Missing);
+    report["imdb_number"] = json!(crate::safe::imdb_number(&item["imdbId"]));
     report["found"] = json!(true);
     Ok(report)
 }

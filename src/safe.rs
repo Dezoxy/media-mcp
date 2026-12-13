@@ -41,6 +41,14 @@ pub fn number(value: &Value) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.parse().ok())
 }
 
+pub fn imdb_number(value: &Value) -> Option<u64> {
+    let digits = value.as_str()?.strip_prefix("tt")?;
+    if !(7..=10).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|n| *n > 0)
+}
+
 pub fn choice<'a>(value: &'a Value, allowed: &[&str]) -> Option<&'a str> {
     value.as_str().filter(|s| allowed.contains(s))
 }
@@ -64,6 +72,22 @@ pub fn utc_date(value: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn imdb_numbers_only_accept_canonical_title_ids() {
+        assert_eq!(imdb_number(&json!("tt0000520")), Some(520));
+        for invalid in [
+            "tt0000000",
+            "tt1",
+            "tt12345678901",
+            "tt1234567?",
+            "nm0000520",
+            "1234567",
+            "tt+1234567",
+        ] {
+            assert_eq!(imdb_number(&json!(invalid)), None);
+        }
+    }
 
     #[test]
     fn only_short_display_metadata_survives() {

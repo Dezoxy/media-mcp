@@ -6,8 +6,8 @@ from test_integrations import MediaMcpProcess, PRIVATE, PRIVATE_FILE, PRIVATE_IP
 
 SONARR_TOKEN = "fixture-sonarr-token"
 RADARR_TOKEN = "fixture-radarr-token"
-SONARR_TOOLS = {"sonarr_missing", "sonarr_queue", "sonarr_history", "sonarr_episode"}
-RADARR_TOOLS = {"radarr_missing", "radarr_queue", "radarr_history", "radarr_movie"}
+SONARR_TOOLS = {"sonarr_missing", "sonarr_queue", "sonarr_history", "sonarr_episode", "media_trace_episode"}
+RADARR_TOOLS = {"radarr_missing", "radarr_queue", "radarr_history", "radarr_movie", "media_trace_movie"}
 SONARR_MISSING = "/api/v3/wanted/missing?page=1&pageSize=10&includeSeries=true"
 RADARR_MISSING = "/api/v3/wanted/missing?page=1&pageSize=10"
 SONARR_QUEUE = "/api/v3/queue?page=1&pageSize=10&includeSeries=true&includeEpisode=true&includeUnknownSeriesItems=true"

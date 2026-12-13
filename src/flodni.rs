@@ -88,6 +88,14 @@ impl Flodni {
         }))
     }
 
+    pub async fn for_import(&self, import: &crate::imports::Import) -> Result<Value> {
+        if !import.has_identity() {
+            return import.correlate(&Value::Null);
+        }
+        let sessions = self.get(Route::Sessions).await?.decode()?;
+        import.correlate(&sessions)
+    }
+
     pub async fn audit(&self) -> Result<Value> {
         let _slot = self
             .audits

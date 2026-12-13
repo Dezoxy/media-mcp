@@ -2,6 +2,7 @@ use super::Page;
 use crate::{
     Media,
     arr::{self, App, List},
+    trace,
 };
 use rmcp::{
     handler::server::wrapper::Parameters, model::CallToolResult, schemars, tool, tool_router,
@@ -30,6 +31,38 @@ struct Movie {
 
 #[tool_router(router = library_tools, vis = "pub(crate)")]
 impl Media {
+    #[tool(
+        description = "Trace a local Radarr movie by TMDB ID through recent requests, imports, subtitle records, Plex and playback. Service metrics are global. Evidence is sampled and does not prove present readability.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_trace_movie(&self, Parameters(input): Parameters<Movie>) -> CallToolResult {
+        self.run(trace::diagnose(
+            &self.registry,
+            self.upstream.as_ref(),
+            trace::Target::Movie {
+                tmdb_id: input.tmdb_id.get(),
+            },
+        ))
+        .await
+    }
+
+    #[tool(
+        description = "Trace one Sonarr episode by TVDB series ID and Sonarr numbering. Check the episode GUID before joining playback. Service metrics are global. Missing samples cannot establish absence.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn media_trace_episode(&self, Parameters(input): Parameters<Episode>) -> CallToolResult {
+        self.run(trace::diagnose(
+            &self.registry,
+            self.upstream.as_ref(),
+            trace::Target::Episode {
+                tvdb_id: input.tvdb_id.get(),
+                season: input.season,
+                episode: input.episode.get(),
+            },
+        ))
+        .await
+    }
+
     #[tool(
         description = "List Sonarr's wanted episodes without files. Check monitoring and release information separately.",
         annotations(read_only_hint = true, destructive_hint = false)

@@ -32,6 +32,7 @@ impl Media {
             &self.registry,
             input.page.unwrap_or(NonZeroU16::MIN),
             input.pending_only.unwrap_or(false),
+            None,
         ))
         .await
     }
