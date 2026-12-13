@@ -1,14 +1,15 @@
 # Architecture
 
-The model describes the local server. See the [overview](overview/01-overview.md)
+The model describes the server and optional portal. See the [overview](overview/01-overview.md)
 for scope.
 
 ## View register
 
 | Key | Audience | Question | Scope and selection | Update trigger | Visual verification |
 |---|---|---|---|---|---|
-| SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, Media MCP and Flodni. Transport and deployment are omitted. | An integration or relationship changes | Pending visual review |
+| SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and Flodni. Deployment is omitted. | An integration or relationship changes | Pending visual review |
 
 ## Decisions
 
 - [0001. Rust and read-only Flodni](decisions/0001-rust-and-read-only-flodni.md)
+- [0002. Delegate sign-in to the portal](decisions/0002-portal-authentication.md)

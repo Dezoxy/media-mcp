@@ -1,8 +1,9 @@
 # media-mcp
 
-A Rust MCP server for read-only Flodni diagnostics. An MCP client launches
-the executable over standard input and output. It opens no listening port,
-stores no database and does not request media bytes.
+A Rust MCP server for read-only Flodni diagnostics. By default an MCP
+client launches the executable over stdio without a listener. An optional
+Streamable HTTP transport serves the same tools. Neither mode stores a
+database or requests media bytes.
 
 ## Run locally
 
@@ -25,6 +26,31 @@ Use HTTPS across networks. Plain HTTP sends the token in cleartext.
 The operator chooses the origin and provisions the token. The server cannot
 verify the scopes on a supplied credential. Redirects and HTTP proxies are
 disabled. Keep secrets out of command arguments and shared client settings.
+
+## Streamable HTTP for a trusted portal
+
+Use the same Flodni settings as above and supply a separate secret in
+`MEDIA_MCP_HTTP_TOKEN`. Generate 32 random bytes, for example with
+`openssl rand -hex 32`, and store the result in a secret manager. The server
+accepts 32–256 ASCII letters, digits, underscores or hyphens. It refuses to
+start with a missing or invalid portal credential or if the two tokens match.
+
+Run `target/release/media-mcp --http`. The default endpoint is
+`http://127.0.0.1:8080/mcp`. To change the listening address, set
+`MEDIA_MCP_BIND` to a numeric loopback address and nonzero port.
+
+Configure the portal to authenticate users with OAuth and inject
+`Authorization: Bearer <portal-token>` on every upstream request. Only the
+server needs the Flodni token. The portal controls which users can access
+all four tools. Media MCP cannot distinguish individual portal users.
+
+The local HTTP hop is plaintext. A remote portal needs a trusted proxy or
+tunnel connector with access to the same loopback interface. In containers,
+loopback is local to the network namespace. Secure the remote hop and set
+Host to the bound address and port or localhost with that port. The server
+rejects Origin headers and query strings. Use the exact `/mcp` path and
+stateless JSON responses. Request bodies are limited to 64 KiB.
+No portal, proxy or deployment is provisioned by this repository.
 
 ## Tools
 
@@ -54,6 +80,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
 MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_stdio.py
+MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_http.py
 ```
 
 The smoke tests run a local synthetic HTTP server and a real MCP subprocess.
