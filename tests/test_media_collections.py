@@ -13,6 +13,8 @@ from test_integrations import (
 PLEX_TOKEN = "fixture-kometa-plex-token"
 METRIC_LABEL = "synthetic-private-container-label"
 COLLECTION_TITLE = "Synthetic private collection name"
+PROMETHEUS_TOOLS = {"prometheus_targets", "prometheus_media_health"}
+LOKI_TOOLS = {"loki_media_summary"}
 PROMETHEUS_PATH = "/api/v1/query"
 LOKI_PATH = "/loki/api/v1/query"
 PLEX_COLLECTIONS = "/library/all?type=18&X-Plex-Container-Start=0&X-Plex-Container-Size=10"
@@ -93,7 +95,10 @@ class MediaCollections(MediaMcpProcess):
     def test_configured_providers_report_counts_without_metric_or_collection_labels(self):
         self.start({"PROMETHEUS_URL": self.prometheus, "LOKI_URL": self.loki, **self.plex_environment})
         definitions = self.request("tools/list", {})["tools"]
-        self.assertEqual({tool["name"] for tool in definitions}, TOOLS | PLEX_TOOLS | {"kometa_status"})
+        self.assertEqual(
+            {tool["name"] for tool in definitions},
+            TOOLS | PLEX_TOOLS | PROMETHEUS_TOOLS | LOKI_TOOLS | {"kometa_status"},
+        )
         tool = next(tool for tool in definitions if tool["name"] == "kometa_status")
         self.assertTrue(tool["annotations"]["readOnlyHint"])
         self.assertFalse(tool["annotations"]["destructiveHint"])
@@ -141,7 +146,8 @@ class MediaCollections(MediaMcpProcess):
             with self.subTest(provider=name):
                 self.start({f"{name.upper()}_URL": origin})
                 tools = self.request("tools/list", {})["tools"]
-                self.assertEqual({tool["name"] for tool in tools}, TOOLS | {"kometa_status"})
+                provider_tools = PROMETHEUS_TOOLS if name == "prometheus" else LOKI_TOOLS
+                self.assertEqual({tool["name"] for tool in tools}, TOOLS | provider_tools | {"kometa_status"})
                 status = self.status()
                 self.assertEqual(status["plex"], {"status": "disabled", "collections": None})
                 if name == "prometheus":

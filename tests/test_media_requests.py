@@ -3,7 +3,7 @@
 import json
 
 from test_integrations import (
-    MediaMcpProcess, PRIVATE, PRIVATE_EMAIL, PRIVATE_FILE, PRIVATE_IP, PRIVATE_LOG, TOOLS,
+    GRAFANA_TOOLS, MediaMcpProcess, PRIVATE, PRIVATE_EMAIL, PRIVATE_FILE, PRIVATE_IP, PRIVATE_LOG, TOOLS,
 )
 
 SEERR_KEY = "fixture-seerr-key"
@@ -130,7 +130,7 @@ class MediaRequests(MediaMcpProcess):
         grafana, grafana_calls, _ = self.upstream({})
         self.start({"GRAFANA_URL": grafana, "GRAFANA_TOKEN": "fixture-grafana-key"})
         definitions = self.request("tools/list", {})["tools"]
-        self.assertEqual({tool["name"] for tool in definitions}, TOOLS)
+        self.assertEqual({tool["name"] for tool in definitions}, TOOLS | GRAFANA_TOOLS)
         for tool in sorted(SEERR_TOOLS):
             result = self.exchange("tools/call", {"name": tool, "arguments": {}})
             self.assertIn("error", result)

@@ -20,6 +20,7 @@ product changes in separate commits.
 | S007 | Indexer, feed and download diagnostics | Operators can inspect indexer health, feed freshness and queue signals without triggering a download | S006 |
 | S008 | Subtitle diagnostics | Operators can inspect specific subtitle variants and a filtered page of wanted items | S007 |
 | S009 | Requests and collections | Operators can distinguish request approval from availability and inspect collection run signals | S008 |
+| S010 | Monitoring diagnostics | Operators can inspect aggregate alerts and fixed media and log queries without retrieving labels or logs | S009 |
 
 ### Follow-up backlog
 
@@ -58,6 +59,7 @@ HTTP. Approved tags trigger image publication.
 | 2026-12-13 | S007 | Indexer, feed and download diagnostics | [S007.md](plan/steps/S000-S019/S007.md) |
 | 2026-12-13 | S008 | Subtitle diagnostics | [S008.md](plan/steps/S000-S019/S008.md) |
 | 2026-12-13 | S009 | Requests and collections | [S009.md](plan/steps/S000-S019/S009.md) |
+| 2026-12-13 | S010 | Monitoring diagnostics | [S010.md](plan/steps/S000-S019/S010.md) |
 
 ### In flight
 

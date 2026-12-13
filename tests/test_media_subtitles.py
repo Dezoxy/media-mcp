@@ -2,7 +2,7 @@
 
 import json
 
-from test_integrations import MediaMcpProcess, PRIVATE, PRIVATE_FILE, PRIVATE_IP, PRIVATE_LOG, TOOLS
+from test_integrations import GRAFANA_TOOLS, MediaMcpProcess, PRIVATE, PRIVATE_FILE, PRIVATE_IP, PRIVATE_LOG, TOOLS
 
 BAZARR_KEY = "fixture-bazarr-key"
 BAZARR_TOOLS = {
@@ -187,7 +187,7 @@ class MediaSubtitles(MediaMcpProcess):
         health_url, calls, _ = self.upstream({})
         self.start({"GRAFANA_URL": health_url, "GRAFANA_TOKEN": "fixture-grafana-key"})
         tools = self.request("tools/list", {})["tools"]
-        self.assertEqual({tool["name"] for tool in tools}, TOOLS)
+        self.assertEqual({tool["name"] for tool in tools}, TOOLS | GRAFANA_TOOLS)
         for tool in sorted(BAZARR_TOOLS):
             response = self.exchange("tools/call", {"name": tool, "arguments": {}})
             self.assertIn("error", response)
