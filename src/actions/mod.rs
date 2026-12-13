@@ -6,6 +6,7 @@ mod arr;
 mod cancel;
 mod client;
 mod engine;
+mod followup;
 mod journal;
 mod local;
 mod operation;
@@ -216,6 +217,19 @@ impl Actions {
 
 #[tool_router(router=lifecycle)]
 impl Actions {
+    #[tool(
+        description = "Review the next safe step for an existing plan and independent checks to run on the separate diagnostic connection. No approvals, dispatch or provider reads. Never infer repair or repeat an uncertain action.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn action_follow_up(&self, Parameters(input): Parameters<PlanId>) -> CallToolResult {
+        self.apply(move |engine| async move { engine.follow_up(input.plan_id).await })
+            .await
+    }
+
     #[tool(
         description = "Look up the private journal state of a plan. Does not contact a provider.",
         annotations(

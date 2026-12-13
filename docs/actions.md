@@ -375,6 +375,41 @@ library root and effects on sibling files in a separate staging system.
 Never submit a caller-supplied path, drop the path restriction or retry
 another method. Match changes and session termination remain advisory.
 
+## Follow up across services
+
+Pass a single `plan_id` to `action_follow_up` on the owner connection.
+The server reads the local record, checks policy and returns the
+recorded scope, a next step, the limits of the evidence and up to three
+diagnostic checks. It never submits a job, contacts a provider, issues
+a plan ID or claims a repair. Like a status lookup, it can record an
+already-due expiration. No action approval carries forward.
+
+| Recorded state | How to continue |
+|---|---|
+| Pending, approved or dispatching | Review locally, submit only the approved ID once, or wait for that claim to settle |
+| Accepted or running | Use `action_verify` once for provider evidence. For an accepted Plex refresh, inspect Plex directly |
+| Unknown | Reconcile with the provider before considering another operation. Never retry automatically |
+| Stale or expired | Reassess the target and current conditions. A new action needs a new review |
+| Failed, verified or manually resolved | Inspect downstream evidence. A manually closed record proves no provider outcome |
+
+Run the suggested checks on the independent read-only connection only
+when enabled there. Confirm that both connections refer to the same
+provider instances. The owner listener has no access to diagnostic
+configuration. Never pass the journal ID or an owner credential to the
+diagnostic connection. Queue, history and health samples may cover
+other items, and changes can occur after the observation.
+
+For example, after a verified Sonarr episode search, use the returned
+TVDB series ID and Sonarr coordinates with `media_trace_episode`.
+Compare the job with queue, import, subtitle and Plex evidence. For a
+movie use the TMDb ID with `media_trace_movie`. When the required IDs are
+unavailable, use the suggested bounded lists and confirm identity outside
+MCP. Never substitute a Seerr TV TMDb ID for a TVDB series ID.
+
+A bad probe or missing import is a reason to investigate. Automatic
+replacement, link changes and other high-risk repairs have no execution
+path here. Recheck readability and recovery options independently.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates
