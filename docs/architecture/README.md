@@ -1,6 +1,6 @@
 # Architecture
 
-The model describes the planned first release. See the [overview](overview/01-overview.md)
+The model describes the local server. See the [overview](overview/01-overview.md)
 for scope.
 
 ## View register
