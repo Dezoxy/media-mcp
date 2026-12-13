@@ -1,5 +1,6 @@
 //! An explicit listener with its own credentials, tool routes and configuration.
 mod acquire;
+mod active;
 mod advisory;
 mod arr;
 mod cancel;

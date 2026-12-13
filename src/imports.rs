@@ -56,6 +56,27 @@ pub async fn current(registry: &Registry, app: App, local_id: u32, file_id: u32)
     find_current(&response, app, local_id, file_id)
 }
 
+// Only action adapters need the private identity. It never enters an MCP response.
+pub(crate) fn action_identity(
+    response: &Value,
+    app: App,
+    local_id: u32,
+    file_id: u32,
+) -> Result<(String, String)> {
+    if response["records"]
+        .as_array()
+        .is_none_or(|rows| rows.len() > HISTORY_LIMIT)
+    {
+        return Err(INVALID);
+    }
+    match find_current(response, app, local_id, file_id)?.matched {
+        Match::Matched {
+            identity: Some(id), ..
+        } => Ok((id.hash, id.basename)),
+        _ => Err(INVALID),
+    }
+}
+
 fn find_current(response: &Value, app: App, local_id: u32, file_id: u32) -> Result<Import> {
     let total = number(&response["totalRecords"]).ok_or(INVALID)?;
     let rows = response["records"].as_array().ok_or(INVALID)?;

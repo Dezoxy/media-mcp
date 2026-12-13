@@ -58,7 +58,11 @@ fn credential(headers: &axum::http::HeaderMap) -> Option<&str> {
     .then_some(token)
 }
 
-async fn boundary(State(portal): State<PortalToken>, mut request: Request, next: Next) -> Response {
+async fn boundary(
+    State((portal, deadline)): State<(PortalToken, Duration)>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     if request.headers().contains_key(header::ORIGIN) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -73,7 +77,7 @@ async fn boundary(State(portal): State<PortalToken>, mut request: Request, next:
             .into_response();
     }
     request.headers_mut().remove(header::AUTHORIZATION);
-    match tokio::time::timeout(Duration::from_secs(40), next.run(request)).await {
+    match tokio::time::timeout(deadline, next.run(request)).await {
         Ok(mut response) => {
             response.headers_mut().insert(
                 header::CACHE_CONTROL,
@@ -95,19 +99,20 @@ pub async fn serve(media: Media) -> Result<(), &'static str> {
             .iter()
             .filter_map(|e| e.token.as_deref()),
     )?;
-    listen(media, addr, portal).await
+    listen(media, addr, portal, Duration::from_secs(40)).await
 }
 
 pub(crate) async fn serve_actions(server: crate::actions::Actions) -> Result<(), &'static str> {
     let addr = bind_address("MEDIA_MCP_ACTIONS_BIND", "127.0.0.1:8081")?;
     let portal = PortalToken::load("MEDIA_MCP_ACTIONS_HTTP_TOKEN", server.tokens())?;
-    listen(server, addr, portal).await
+    listen(server, addr, portal, Duration::from_secs(125)).await
 }
 
 async fn listen<S: rmcp::ServerHandler + Clone + 'static>(
     server: S,
     addr: SocketAddr,
     portal: PortalToken,
+    deadline: Duration,
 ) -> Result<(), &'static str> {
     let config = StreamableHttpServerConfig::default()
         .with_allowed_hosts([addr.to_string(), format!("localhost:{}", addr.port())])
@@ -118,7 +123,7 @@ async fn listen<S: rmcp::ServerHandler + Clone + 'static>(
         StreamableHttpService::new(move || Ok(server.clone()), Default::default(), config);
     let app = Router::new()
         .route_service("/mcp", service)
-        .route_layer(middleware::from_fn_with_state(portal, boundary));
+        .route_layer(middleware::from_fn_with_state((portal, deadline), boundary));
     let listener = TcpListener::bind(addr)
         .await
         .map_err(|_| "could not bind MCP listener")?;

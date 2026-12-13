@@ -393,6 +393,7 @@ fn outcome(state: State, job: i64, note: &'static str) -> Outcome {
     Outcome {
         state,
         job: Some(job),
+        job_started_at: None,
         note,
     }
 }

@@ -88,6 +88,7 @@ separately approved release tag.
 | 2026-12-13 | S017 | Acquisition controls | [S017.md](plan/steps/S000-S019/S017.md) |
 | 2026-12-13 | S018 | Seerr decisions | [S018.md](plan/steps/S000-S019/S018.md) |
 | 2026-12-13 | S019 | Subtitle actions | [S019.md](plan/steps/S000-S019/S019.md) |
+| 2026-12-13 | S020 | Flodni active checks | [S020.md](plan/steps/S020-S039/S020.md) |
 
 ### In flight
 

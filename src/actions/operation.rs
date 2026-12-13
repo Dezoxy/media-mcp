@@ -65,6 +65,14 @@ operations! {
         "Search subtitle providers for one Sonarr episode ID. Can reindex files and consume provider quota. No download.";
     CancelTranslation, "lingarr_cancel_translation", "lingarr", "L2",
         "Cancel one pending translation. A racing worker may finish, write a file or incur charges. A completed job can be relabeled cancelled.";
+    ProbeMovie, "flodni_probe_movie", "flodni", "L2",
+        "Read up to 1 MiB from one linked Radarr movie. Updates health evidence used by automatic repair.";
+    ProbeEpisode, "flodni_probe_episode", "flodni", "L2",
+        "Read up to 1 MiB from one linked Sonarr episode. Updates health evidence used by automatic repair.";
+    ScrapeMovie, "flodni_scrape_movie", "flodni", "L2",
+        "Contact trackers for one Radarr movie torrent. Health evidence can affect every file in that torrent.";
+    ScrapeEpisode, "flodni_scrape_episode", "flodni", "L2",
+        "Contact trackers for one Sonarr episode torrent. Health evidence can affect every episode in a pack.";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +92,7 @@ pub(super) struct Prepared {
 pub(super) struct Outcome {
     pub state: State,
     pub job: Option<i64>,
+    pub job_started_at: Option<i64>,
     pub note: &'static str,
 }
 
@@ -92,6 +101,7 @@ impl Outcome {
         Self {
             state,
             job: None,
+            job_started_at: None,
             note,
         }
     }
@@ -137,10 +147,28 @@ struct RequestSeason {
 }
 
 impl Op {
+    pub fn preparation_timeout(self) -> std::time::Duration {
+        std::time::Duration::from_secs(match self {
+            Self::ScrapeMovie | Self::ScrapeEpisode => 40,
+            Self::ProbeMovie | Self::ProbeEpisode => 30,
+            _ => 18,
+        })
+    }
+
+    pub fn submission_timeout(self) -> std::time::Duration {
+        std::time::Duration::from_secs(if matches!(self, Self::ProbeMovie | Self::ProbeEpisode) {
+            85
+        } else {
+            15
+        })
+    }
+
     pub fn needs_readiness(self) -> bool {
         matches!(
             self,
-            Self::SubtitleMovie
+            Self::ProbeMovie
+                | Self::ProbeEpisode
+                | Self::SubtitleMovie
                 | Self::SubtitleEpisode
                 | Self::RequestMovie
                 | Self::RequestSeason
@@ -172,6 +200,10 @@ impl Op {
 
     pub fn register(self, server: &mut Actions) -> Result<()> {
         let schema = match self {
+            Self::ProbeMovie | Self::ProbeEpisode | Self::ScrapeMovie | Self::ScrapeEpisode => {
+                schema_for_input::<Target>()
+            }
+
             Self::CancelTranslation => schema_for_input::<Target>(),
 
             Self::SubtitleMovie | Self::SubtitleEpisode => schema_for_input::<Target>(),
@@ -230,6 +262,12 @@ impl Op {
 
     fn parse_spec(self, value: Value) -> Result<Spec> {
         let (id, param) = match self {
+            Self::ProbeMovie | Self::ProbeEpisode | Self::ScrapeMovie | Self::ScrapeEpisode => {
+                let input: Target =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                (input.target_id, None)
+            }
+
             Self::CancelTranslation => {
                 let input: Target =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
@@ -294,6 +332,19 @@ impl Op {
 impl Spec {
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
+            (Op::ProbeMovie | Op::ScrapeMovie, [tmdb, file, index]) if self.param.is_none() => {
+                Ok(json!({
+                  "radarr_id":self.target,"tmdb_id":tmdb,"file_id":file,"file_index":index
+                }))
+            }
+            (Op::ProbeEpisode | Op::ScrapeEpisode, [series, season, episode, file, index])
+                if self.param.is_none() =>
+            {
+                Ok(json!({
+                   "sonarr_episode_id":self.target,"series_id":series,"season":season,"episode":episode,"file_id":file,"file_index":index
+                }))
+            }
+
             (Op::CancelTranslation, [media, kind, _, _, _, _])
                 if self.param.is_none() && matches!(kind, 0 | 1) =>
             {
@@ -379,6 +430,9 @@ impl Spec {
 
     pub async fn prepare(self, engine: &Engine) -> Result<Prepared> {
         match self.op {
+            Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
+                super::active::prepare(self, engine).await
+            }
             Op::CancelTranslation => super::cancel::prepare(self, engine).await,
             Op::SubtitleMovie | Op::SubtitleEpisode => {
                 super::subtitles::prepare(self, engine).await
@@ -400,6 +454,9 @@ impl Spec {
     }
     pub async fn dispatch(self, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
         match self.op {
+            Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
+                super::active::dispatch(self, engine, fresh).await
+            }
             Op::CancelTranslation => super::cancel::dispatch(self, engine, fresh).await,
             Op::SubtitleMovie | Op::SubtitleEpisode => {
                 super::subtitles::dispatch(self, engine, fresh).await
@@ -421,6 +478,9 @@ impl Spec {
     }
     pub async fn verify(self, engine: &Engine, record: &Record) -> Result<Outcome> {
         match self.op {
+            Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
+                super::active::verify(self, engine, record).await
+            }
             Op::CancelTranslation => super::cancel::verify(self, engine, record).await,
             Op::SubtitleMovie | Op::SubtitleEpisode => {
                 super::subtitles::verify(self, engine, record).await
