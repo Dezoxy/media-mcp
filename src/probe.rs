@@ -1,0 +1,311 @@
+use crate::config::Endpoint;
+use reqwest::{Client, header::HeaderValue};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tokio::{sync::Semaphore, task::JoinSet, time::timeout};
+
+pub const SERVICES: &[&str] = &[
+    "flodni",
+    "plex",
+    "sonarr",
+    "radarr",
+    "prowlarr",
+    "bazarr",
+    "seerr",
+    "tautulli",
+    "grafana",
+    "cloud-bridge",
+    "ncore-list",
+    "wizarr",
+    "lingarr",
+    "flaresolverr",
+    "browser",
+    "rsshub",
+    "prometheus",
+    "loki",
+    "alertmanager",
+    "blackbox",
+    "cadvisor",
+    "alloy",
+    "cloudflared",
+    "grafana-mcp",
+    "exportarr-sonarr",
+    "exportarr-radarr",
+    "exportarr-prowlarr",
+];
+
+fn credential(name: &str) -> Option<&'static str> {
+    match name {
+        "flodni" | "grafana" => Some("Authorization"),
+        "plex" => Some("X-Plex-Token"),
+        "sonarr" | "radarr" | "prowlarr" | "bazarr" | "seerr" | "tautulli" => Some("X-Api-Key"),
+        _ => None,
+    }
+}
+pub fn needs_token(name: &str) -> bool {
+    credential(name).is_some()
+}
+
+fn path(name: &str) -> &'static str {
+    match name {
+        "flodni" => "/api/startup",
+        "plex" => "/library/sections",
+        "sonarr" | "radarr" => "/api/v3/system/status",
+        "prowlarr" => "/api/v1/system/status",
+        "bazarr" => "/api/system/status",
+        "seerr" => "/api/v1/auth/me",
+        "tautulli" => "/api/v2?cmd=get_activity",
+        "grafana" => "/api/org",
+        "lingarr" => "/api/version",
+        "browser" => "/json/version",
+        "prometheus" => "/api/v1/status/buildinfo",
+        "loki" => "/loki/api/v1/status/buildinfo",
+        "alertmanager" => "/api/v2/status",
+        "blackbox" => "/-/healthy",
+        "alloy" => "/-/ready",
+        "cloudflared" => "/ready",
+        "cloud-bridge" | "ncore-list" | "wizarr" | "flaresolverr" => "/health",
+        _ => "/healthz",
+    }
+}
+
+type Result<T> = std::result::Result<T, &'static str>;
+const INVALID: &str = "invalid_response";
+struct Check<'a> {
+    client: &'a Client,
+    endpoint: &'a Endpoint,
+    reachable: bool,
+    authenticated: Option<bool>,
+    details: Value,
+}
+impl Check<'_> {
+    async fn get(&mut self, path: &str) -> Result<Value> {
+        let e = self.endpoint;
+        let mut request = self
+            .client
+            .get(format!("{}{path}", e.url.trim_end_matches('/')))
+            .header("Accept", "application/json");
+        if let (Some(key), Some(token)) = (credential(&e.name), &e.token) {
+            let mut value = if key == "Authorization" {
+                HeaderValue::from_str(&format!("Bearer {token}"))
+            } else {
+                HeaderValue::from_str(token)
+            }
+            .map_err(|_| "invalid_credential")?;
+            value.set_sensitive(true);
+            request = request.header(key, value);
+        }
+        let mut response = request.send().await.map_err(|err| {
+            if err.is_timeout() {
+                "timeout"
+            } else {
+                "unreachable"
+            }
+        })?;
+        self.reachable = true;
+        match response.status().as_u16() {
+            200 => (),
+            401 => {
+                if e.token.is_some() && self.authenticated.is_none() {
+                    self.authenticated = Some(false)
+                }
+                return Err("unauthorized");
+            }
+            403 => return Err("forbidden"),
+            _ => return Err("http_error"),
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| INVALID)? {
+            if body.len() + chunk.len() > 512 * 1024 {
+                return Err("too_large");
+            }
+            body.extend_from_slice(&chunk)
+        }
+        match body.trim_ascii() {
+            b"OK" | b"ok" | b"Healthy" | b"Alloy is ready." => Ok(json!("ok")),
+            _ => serde_json::from_slice(&body).map_err(|_| INVALID),
+        }
+    }
+
+    async fn inspect(&mut self, diagnostics: bool) -> Result<Option<String>> {
+        let name = self.endpoint.name.as_str();
+        let data = self.get(path(name)).await?;
+        let field = match name {
+            "sonarr" | "radarr" | "prowlarr"
+                if data["appName"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name)) =>
+            {
+                "/version"
+            }
+            "flodni" if data["fuse"]["mounted"].is_boolean() => {
+                if diagnostics {
+                    self.details["mounted"] = data["fuse"]["mounted"].clone();
+                }
+                if data["fuse"]["mounted"] == false {
+                    return Err("degraded");
+                }
+                "/version"
+            }
+            "bazarr" => "/data/bazarr_version",
+            "tautulli" if data["response"]["result"] == "success" => {
+                let count = &data["response"]["data"]["stream_count"];
+                let count = count
+                    .as_u64()
+                    .or_else(|| count.as_str()?.parse().ok())
+                    .ok_or(INVALID)?;
+                if diagnostics {
+                    self.details["streams"] = json!(count)
+                }
+                ""
+            }
+            "plex" if data["MediaContainer"]["size"].is_number() => "",
+            "seerr" | "grafana" if data["id"].is_u64() => "",
+            "lingarr" => "/currentVersion",
+            "prometheus" if data["status"] == "success" => "/data/version",
+            "loki" => "/version",
+            "alertmanager" => "/versionInfo/version",
+            "browser" if data["Browser"].is_string() => "",
+            "cloudflared" if data["status"] == 200 => "",
+            "ncore-list" if data["movies"].is_u64() => "",
+            "wizarr" | "flaresolverr" if data["status"] == "ok" => "",
+            "cloud-bridge" | "blackbox" | "cadvisor" | "alloy" | "rsshub" | "exportarr-sonarr"
+            | "exportarr-radarr" | "exportarr-prowlarr" | "grafana-mcp"
+                if data == "ok" || data["status"] == "ok" =>
+            {
+                ""
+            }
+            _ => return Err(INVALID),
+        };
+        if !field.is_empty() && !data.pointer(field).is_some_and(Value::is_string) {
+            return Err(INVALID);
+        }
+        if needs_token(name) {
+            self.authenticated = Some(true)
+        }
+        let version = match name {
+            "grafana" => {
+                let health = self.get("/api/health").await?;
+                if health["database"] != "ok" {
+                    return Err("degraded");
+                }
+                if diagnostics {
+                    for (label, path) in [
+                        ("datasources", "/api/datasources"),
+                        ("dashboards_first_100", "/api/search?type=dash-db&limit=100"),
+                        ("rule_groups", "/api/prometheus/grafana/api/v1/rules"),
+                    ] {
+                        let result = self.get(path).await.and_then(|v| {
+                            let array = if label == "rule_groups" {
+                                &v["data"]["groups"]
+                            } else {
+                                &v
+                            };
+                            array.as_array().map(|a| json!(a.len())).ok_or(INVALID)
+                        });
+                        self.details[label] = result.unwrap_or_else(|error| json!(error));
+                    }
+                }
+                if self
+                    .details
+                    .as_object()
+                    .is_some_and(|fields| fields.values().any(Value::is_string))
+                {
+                    return Err("partial");
+                }
+                health["version"].clone()
+            }
+            "plex" => self.get("/").await?["MediaContainer"]["version"].clone(),
+            "seerr" => self.get("/api/v1/status").await?["version"].clone(),
+            _ if field.is_empty() => return Ok(None),
+            _ => data.pointer(field).ok_or(INVALID)?.clone(),
+        };
+        let raw = version.as_str().ok_or(INVALID)?;
+        Ok(safe_version(raw))
+    }
+}
+
+fn safe_version(raw: &str) -> Option<String> {
+    let core = raw.trim_start_matches('v').split('-').next()?;
+    (core.len() <= 40
+        && core.contains('.')
+        && core
+            .split('.')
+            .all(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())))
+    .then(|| core.to_owned())
+}
+
+#[derive(Clone, Copy)]
+pub enum View {
+    Status,
+    Versions,
+    Connectivity,
+    Diagnostics,
+}
+
+#[derive(Clone)]
+pub struct Registry {
+    pub endpoints: Arc<[Endpoint]>,
+    client: Client,
+    batch: Arc<Semaphore>,
+}
+impl Registry {
+    pub fn new(endpoints: Vec<Endpoint>) -> Result<Self> {
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(2))
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| "could not initialize diagnostics client")?;
+        Ok(Self {
+            endpoints: endpoints.into(),
+            client,
+            batch: Arc::new(Semaphore::new(1)),
+        })
+    }
+
+    pub fn inventory(&self, capabilities: bool) -> Value {
+        let services: Vec<_> = SERVICES
+            .iter()
+            .map(|&name| {
+                let enabled = self.endpoints.iter().any(|e| e.name == name);
+                let mut row = json!({"name":name,"enabled":enabled});
+                if capabilities {
+                    row["credential_header"] = json!(credential(name));
+                    row["check"] = json!(path(name));
+                }
+                row
+            })
+            .collect();
+        json!({"services":services})
+    }
+
+    pub async fn report(&self, view: View) -> Result<Value> {
+        let _permit = self.batch.try_acquire().map_err(|_| "diagnostics busy")?;
+        let mut tasks = JoinSet::new();
+        for index in 0..self.endpoints.len() {
+            let endpoints = self.endpoints.clone();
+            let client = self.client.clone();
+            tasks.spawn(async move{
+let endpoint=&endpoints[index];
+let mut check=Check{client:&client,endpoint,reachable:false,authenticated:None,details:json!({})};
+let diagnostics=matches!(view,View::Diagnostics);
+let result=timeout(Duration::from_secs(5),check.inspect(diagnostics)).await.unwrap_or(Err("timeout"));
+let mut row=json!({"name":endpoint.name,"status":result.as_ref().err().copied().unwrap_or("ok")});
+if !matches!(view,View::Status){row["version"]=json!(result.ok().flatten());}
+if matches!(view,View::Connectivity|View::Diagnostics){
+row["reachable"]=json!(check.reachable);
+row["authenticated"]=json!(check.authenticated);
+}
+if diagnostics{row["details"]=check.details}
+(index,row)
+});
+        }
+        let mut services = vec![Value::Null; self.endpoints.len()];
+        while let Some(result) = tasks.join_next().await {
+            let (index, row) = result.map_err(|_| "diagnostic task failed")?;
+            services[index] = row;
+        }
+        Ok(json!({"services":services}))
+    }
+}

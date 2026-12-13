@@ -36,12 +36,21 @@ ROUTES = {
         "torrents": [{"hash": "fixture-secret-hash", "consecutive_failures": 1}],
     },
 }
-TOOLS = {
+MEDIA_TOOLS = {
+    "media_status",
+    "media_versions",
+    "media_connectivity",
+    "media_diagnostics",
+    "media_integrations",
+    "media_capabilities",
+}
+FLODNI_TOOLS = {
     "flodni_status",
     "flodni_sessions",
     "flodni_library_audit",
     "flodni_torrent_health",
 }
+TOOLS = MEDIA_TOOLS | FLODNI_TOOLS
 
 
 @unittest.skipUnless(os.environ.get("MEDIA_MCP_BIN"), "set MEDIA_MCP_BIN to enable")
@@ -144,6 +153,8 @@ class MediaMcpStdio(unittest.TestCase):
         self.assertEqual({tool["name"] for tool in definitions}, TOOLS)
         for tool in definitions:
             self.assertTrue(tool["annotations"]["readOnlyHint"])
+            if tool["name"] not in FLODNI_TOOLS:
+                continue
             result = self.call(tool["name"])
             self.assertFalse(result.get("isError"), result)
             expected_key, expected_value = {

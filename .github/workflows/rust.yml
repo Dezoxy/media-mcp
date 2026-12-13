@@ -28,6 +28,8 @@ jobs:
         run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_stdio.py
       - name: Exercise MCP over HTTP with a synthetic upstream
         run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_http.py
+      - name: Test multi-integration MCP client
+        run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_integrations.py
       - run: python3 -m unittest discover -s tests -p test_release.py
       - name: Validate release tag and source checks
         if: github.ref_type == 'tag'

@@ -30,14 +30,16 @@ fn bind_address() -> Result<SocketAddr, &'static str> {
 struct PortalToken(Arc<str>);
 
 impl PortalToken {
-    fn load(upstream: &str) -> Result<Self, &'static str> {
+    fn load(upstream: &[crate::config::Endpoint]) -> Result<Self, &'static str> {
         let value = env::var("MEDIA_MCP_HTTP_TOKEN")
             .map_err(|_| "HTTP authentication is not configured")?;
         if !(32..=256).contains(&value.len())
             || !value
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            || value == upstream
+            || upstream
+                .iter()
+                .any(|e| e.token.as_deref() == Some(value.as_str()))
         {
             return Err("invalid HTTP credential");
         }
@@ -86,9 +88,9 @@ async fn boundary(State(portal): State<PortalToken>, mut request: Request, next:
     }
 }
 
-pub async fn serve(media: Media, upstream_token: &str) -> Result<(), &'static str> {
+pub async fn serve(media: Media) -> Result<(), &'static str> {
     let addr = bind_address()?;
-    let portal = PortalToken::load(upstream_token)?;
+    let portal = PortalToken::load(&media.registry.endpoints)?;
     let config = StreamableHttpServerConfig::default()
         .with_allowed_hosts([addr.to_string(), format!("localhost:{}", addr.port())])
         .with_legacy_session_mode(false)

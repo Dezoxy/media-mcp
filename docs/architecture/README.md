@@ -7,7 +7,7 @@ for scope.
 
 | Key | Audience | Question | Scope and selection | Update trigger | Visual verification |
 |---|---|---|---|---|---|
-| SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and Flodni. Deployment is omitted. | An integration or relationship changes | Pending visual review |
+| SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and upstream integrations. Deployment is omitted. | An integration or relationship changes | Pending visual review |
 
 ## Decisions
 

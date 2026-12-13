@@ -1,9 +1,9 @@
 # media-mcp
 
-A Rust MCP server for read-only Flodni diagnostics. By default an MCP
-client launches the executable over stdio without a listener. An optional
-Streamable HTTP transport serves the same tools. Neither mode stores a
-database or requests media bytes.
+A Rust MCP server for read-only diagnostics of self-hosted media services.
+By default an MCP client launches the executable over stdio without a
+listener. An optional Streamable HTTP transport serves the same tools.
+Neither mode stores a database or requests media bytes.
 
 ## Run locally
 
@@ -15,25 +15,67 @@ cargo build --release --locked
 
 Set your MCP client's command to the absolute path of
 `target/release/media-mcp`, with no arguments. Supply these environment
-variables through the client's secret manager or inherited environment.
+variables through the client's secret manager or inherited environment
+to enable Flodni.
 
 | Variable | Value |
 |---|---|
 | `FLODNI_URL` | Control API origin, e.g. `http://127.0.0.1:9080`. No path, credentials or query. |
 | `FLODNI_TOKEN` | Dedicated Flodni bearer token with only the `read` scope. Omit the Bearer prefix. |
+| `FLODNI_TOKEN_FILE` | Path to a regular file containing the token. Use in place of `FLODNI_TOKEN`. |
 
 Use HTTPS across networks. Plain HTTP sends the token in cleartext.
 The operator chooses the origin and provisions the token. The server cannot
 verify the scopes on a supplied credential. Redirects and HTTP proxies are
 disabled. Keep secrets out of command arguments and shared client settings.
 
+## Configure integrations
+
+Enable at least one integration. Use the service's uppercase environment
+prefix, with any hyphens replaced by underscores. Set `<PREFIX>_URL`
+and, where required, either `<PREFIX>_TOKEN` or `<PREFIX>_TOKEN_FILE`.
+Use a bare HTTP or HTTPS origin with no path, query, fragment or credentials.
+
+Alternatively, set `MEDIA_MCP_CONFIG` to a TOML file. For example, to enable
+Sonarr with a credential mounted as a file:
+
+```toml
+[integrations.sonarr]
+enabled = true
+url = "https://sonarr.example.test"
+api_key_file = "sonarr.key"
+```
+
+Keep configuration and credential directories under trusted operator control.
+Relative credential paths start beside the TOML file. `token_file` and
+`api_key_file` are equivalent. TOML credentials are always file references.
+The server rejects two credential sources or a service configured in both
+TOML and environment variables. An integration disabled in TOML still counts
+as configured for conflict checks. Environment variables can enable additional
+services with no TOML entry.
+
+| Category | Integration names |
+|---|---|
+| Media and libraries | `flodni`, `plex`, `sonarr`, `radarr`, `prowlarr`, `bazarr`, `seerr`, `tautulli`, `cloud-bridge`, `ncore-list`, `wizarr`, `lingarr` |
+| Supporting services | `flaresolverr`, `browser`, `rsshub` |
+| Monitoring and access | `grafana`, `prometheus`, `loki`, `alertmanager`, `blackbox`, `cadvisor`, `alloy`, `cloudflared`, `grafana-mcp`, `exportarr-sonarr`, `exportarr-radarr`, `exportarr-prowlarr` |
+
+Flodni and Grafana use bearer credentials, Plex uses its token header, and
+Sonarr, Radarr, Prowlarr, Bazarr, Seerr and Tautulli use API key headers.
+Other probes use unauthenticated service endpoints.
+
+Choose read-only credentials wherever the upstream supports them. Some
+services issue API keys with write privileges. The server limits its own
+requests to fixed GET endpoints regardless of the key's privileges.
+
 ## Streamable HTTP for a trusted portal
 
-Use the same Flodni settings as above and supply a separate secret in
+Use the same integration settings as above and supply a separate secret in
 `MEDIA_MCP_HTTP_TOKEN`. Generate 32 random bytes, for example with
 `openssl rand -hex 32`, and store the result in a secret manager. The server
 accepts 32–256 ASCII letters, digits, underscores or hyphens. It refuses to
-start with a missing or invalid portal credential or if the two tokens match.
+start with a missing or invalid portal credential or if the portal token
+matches an upstream credential.
 
 Run `target/release/media-mcp --http`. The default endpoint is
 `http://127.0.0.1:8080/mcp`. To change the listening address, set
@@ -41,8 +83,8 @@ Run `target/release/media-mcp --http`. The default endpoint is
 
 Configure the portal to authenticate users with OAuth and inject
 `Authorization: Bearer <portal-token>` on every upstream request. Only the
-server needs the Flodni token. The portal controls which users can access
-all four tools. Media MCP cannot distinguish individual portal users.
+server needs the upstream credentials. The portal controls which users can
+access the available tools. Media MCP cannot distinguish individual portal users.
 
 The local HTTP hop is plaintext. A remote portal needs a trusted proxy or
 tunnel connector with access to the same loopback interface. In containers,
@@ -54,16 +96,34 @@ No portal, proxy or deployment is provisioned by this repository.
 
 ## Tools
 
-Call each tool with an empty object. Results contain aggregate counts and
-flags. Library paths, torrent identifiers and upstream error bodies stay
-out of tool output.
+Call each tool with an empty object. The media tools summarize configured
+integrations. The four Flodni tools are available when Flodni is enabled.
+Library paths, torrent identifiers and upstream error bodies stay out of tool
+output.
 
 | Tool | What to look for |
 |---|---|
+| `media_integrations` | List integration configuration status without contacting upstreams. |
+| `media_capabilities` | Report which diagnostic categories each integration supports without contacting upstreams. |
+| `media_connectivity` | Summarize connectivity and API authentication checks for enabled integrations. |
+| `media_status` | Summarize live integration health. |
+| `media_versions` | Report versions from upstreams that expose them. |
+| `media_diagnostics` | Summarize integration checks, including extra aggregate Grafana diagnostics when Grafana is enabled. |
 | `flodni_status` | Health and startup checks. If startup fails, check `startup_error`. Unknown fields are null. |
 | `flodni_sessions` | Open sessions, confirmed playback and failure counts for up to 25 recent closed sessions. |
 | `flodni_library_audit` | Full metadata scan for mismatches, orphan records and unreadable stubs. Does not test playback. |
 | `flodni_torrent_health` | Torrents with consecutive failures. A failure count alone cannot establish that a swarm is dead. |
+
+Integration probes use fixed GET endpoints and bounded responses of up to
+512 KiB per request. Each service has a five-second timeout. At most one
+multi-service probe runs at a time per process. Reported failures may reflect
+an inaccessible service, expired credentials or an incompatible response.
+Grafana diagnostics report counts for data sources, dashboards from the first
+100 search results and rule groups, where the credential has access.
+A failed optional Grafana check reports `partial` with that check's error.
+`authenticated` reflects the primary API check. A null value means no
+credential was tested or the result was inconclusive. An accepted request
+does not establish token scopes or prove anonymous access is disabled.
 
 Each process accepts up to four concurrent calls, including at most one
 audit and one torrent report. Ordinary GET requests time out after five
@@ -81,6 +141,7 @@ cargo test --locked
 cargo build --locked
 MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_stdio.py
 MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_http.py
+MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_integrations.py
 ```
 
 The smoke tests run a local synthetic HTTP server and a real MCP subprocess.
