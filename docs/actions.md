@@ -137,6 +137,56 @@ minute. Only one claim can be dispatching at once. Timeouts after sending
 a request can leave the outcome unknown. Check the provider before
 starting any related work.
 
+## Sonarr and Radarr operations
+
+Use the application's numeric ID for `target_id`. Each tool makes a plan
+for one target. Inspect the ID, risk and expected scope at the local
+prompt. A monitoring change affects future acquisition eligibility and
+the provider may recalculate automatic tags.
+
+| Tools | Additional inputs | Verification |
+|---|---|---|
+| `sonarr_set_episode_monitored` | `monitored` boolean | Series, episode coordinates and flag |
+| `sonarr_set_series_monitored`, `radarr_set_movie_monitored` | `monitored` boolean | TVDB or TMDb identity and flag |
+| `sonarr_refresh_series`, `radarr_refresh_movie` | None | Job ID, command, singleton scope, successful completion and stable target identity |
+
+A refresh can update files, reconcile folders or start new acquisition.
+An empty target array could refresh the whole library. The adapter sends
+only a singleton. Check progress with `action_verify`. Each call polls
+once. A failed poll preserves the last confirmed state.
+A verified refresh confirms provider-reported job success and a stable
+target identity. The provider can log metadata or rescan errors without
+failing the overall job. Check files and playback independently.
+
+### Required readiness evidence
+
+Configure a trusted local health reporter before enabling refreshes. Set
+`readiness_file` at the top level, before any provider table. It points
+to a private regular JSON file. The reporter must replace it atomically
+after independently checking playback, mounted storage and maintenance
+for every configured service and library. A check gates submission. A
+queued job may run later when conditions have changed.
+It must clear or invalidate evidence if any check fails. Never generate
+a positive sample from a user prompt or the clock alone. The following
+shape is deliberately unusable as a healthy sample.
+
+```json
+{
+  "observed_at": 0,
+  "playback_idle": false,
+  "storage_healthy": false,
+  "maintenance_clear": false
+}
+```
+
+All three booleans must be true. The observation must be at most 30
+seconds old, in Unix seconds, with no future timestamp. Use a single
+link, mode `0400` or `0600` and an owner-readable file in a protected
+directory. Keep the reporter outside MCP. Bind the directory read-only
+into the container so replacements remain visible. Missing or invalid
+evidence blocks planning and dispatch. A change after the final check
+is still possible. The integration does not install a reporter.
+
 ## Action contract
 
 1. Ask for a named operation on one numeric target. The server validates

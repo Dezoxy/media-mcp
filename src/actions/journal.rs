@@ -551,7 +551,7 @@ fn metadata(path: &Path) -> Result<Option<Metadata>> {
     }
 }
 
-fn private_directory(path: &Path, create: bool) -> Result<PathBuf> {
+pub(super) fn trusted_path(path: &Path) -> Result<PathBuf> {
     let name = path.file_name().ok_or(UNSAFE_DIR)?;
     let parent = path
         .parent()
@@ -570,7 +570,11 @@ fn private_directory(path: &Path, create: bool) -> Result<PathBuf> {
             return Err(UNSAFE_DIR);
         }
     }
-    let dir = parent.join(name);
+    Ok(parent.join(name))
+}
+
+fn private_directory(path: &Path, create: bool) -> Result<PathBuf> {
+    let dir = trusted_path(path)?;
     if create {
         match DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => {}

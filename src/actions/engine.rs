@@ -36,6 +36,7 @@ pub(super) struct Engine {
     allowed: Vec<Op>,
     journal: Arc<Journal>,
     policy: String,
+    readiness_file: Option<std::path::PathBuf>,
     pub slots: Arc<Semaphore>,
     reads: Mutex<VecDeque<Instant>>,
 }
@@ -88,6 +89,7 @@ impl Engine {
         journal.maintain(now()?)?;
         let instance = Arc::new(Self {
             providers,
+            readiness_file: settings.readiness_file.map(|p| base.join(p)),
             allowed,
             journal,
             policy: fingerprint(&policy.finalize()),
@@ -159,10 +161,18 @@ impl Engine {
         Ok(format!("{}{}", self.policy, digest))
     }
 
+    fn check_readiness(&self, op: Op) -> Result<()> {
+        if op.needs_readiness() {
+            super::readiness::check(self.readiness_file.as_deref(), now()?)?;
+        }
+        Ok(())
+    }
+
     pub async fn propose(&self, spec: Spec) -> Result<Value> {
         if !self.allowed.contains(&spec.op) {
             return Err("operation disabled");
         }
+        self.check_readiness(spec.op)?;
         let prepared = timeout(Duration::from_secs(18), spec.prepare(self))
             .await
             .map_err(|_| "planning timed out")??;
@@ -222,6 +232,7 @@ impl Engine {
         {
             return Err("approval evidence changed");
         }
+        self.check_readiness(record.spec.op)?;
         Ok(prepared)
     }
 
@@ -248,8 +259,7 @@ impl Engine {
             }
             _ => Outcome::new(State::Stale, "revalidation_failed"),
         };
-        let read_back =
-            matches!(record.spec.op, Op::EpisodeMonitor) && result.state == State::Accepted;
+        let read_back = record.spec.op.read_back() && result.state == State::Accepted;
         let saved = self.finish(record, result).await?;
         // Persist the provider acknowledgment before an independent read.
         if read_back && let Ok(observed) = self.verify(approved.id).await {
