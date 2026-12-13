@@ -87,6 +87,7 @@ separately approved release tag.
 | 2026-12-13 | S016 | Single-item monitoring and refresh | [S016.md](plan/steps/S000-S019/S016.md) |
 | 2026-12-13 | S017 | Acquisition controls | [S017.md](plan/steps/S000-S019/S017.md) |
 | 2026-12-13 | S018 | Seerr decisions | [S018.md](plan/steps/S000-S019/S018.md) |
+| 2026-12-13 | S019 | Subtitle actions | [S019.md](plan/steps/S000-S019/S019.md) |
 
 ### In flight
 
