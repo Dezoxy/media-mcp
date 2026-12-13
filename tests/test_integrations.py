@@ -18,6 +18,7 @@ PRIVATE = "private-fixture-metadata"
 TOOLS = test_stdio.MEDIA_TOOLS
 PLEX_TOKEN = "fixture-plex-token"
 TAUTULLI_KEY = "fixture-tautulli-key"
+GRAFANA_TOOLS = {"grafana_overview", "grafana_alerts"}
 PLEX_TOOLS = {"plex_sessions", "plex_item", "plex_search"}
 TAUTULLI_TOOLS = {"tautulli_activity", "tautulli_history"}
 PLEX_SESSIONS = "/status/sessions"
@@ -155,7 +156,7 @@ class MediaIntegrations(MediaMcpProcess):
                 "/api/health": {"database": "ok", "version": "11.0.0"},
                 "/api/datasources": [{"name": PRIVATE}],
                 "/api/search?type=dash-db&limit=100": [{"title": PRIVATE}],
-                "/api/prometheus/grafana/api/v1/rules": {"data": {"groups": []}},
+                "/api/prometheus/grafana/api/v1/rules?limit_alerts=0&compact=true": {"data": {"groups": []}},
             },
             header="Authorization",
             credential=f"Bearer {GRAFANA_TOKEN}",
@@ -189,7 +190,7 @@ class MediaIntegrations(MediaMcpProcess):
     def test_environment_credentials_are_isolated(self):
         self.start_with_environment()
         definitions = self.request("tools/list", {})["tools"]
-        self.assertEqual({tool["name"] for tool in definitions}, TOOLS | {
+        self.assertEqual({tool["name"] for tool in definitions}, TOOLS | GRAFANA_TOOLS | {
             "sonarr_missing", "sonarr_queue", "sonarr_history", "sonarr_episode",
         })
         for tool in definitions:

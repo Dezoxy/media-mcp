@@ -75,6 +75,7 @@ impl Media {
 
 mod downloads;
 mod library;
+mod monitoring;
 mod requests;
 mod subtitles;
 

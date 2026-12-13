@@ -220,6 +220,33 @@ are excluded. A finish marker does not establish a successful refresh.
 A missing metric is reported as `no_data`, distinct from zero.
 A partial report retains the available signals.
 
+### Monitoring
+
+| Tool | Purpose |
+|---|---|
+| `grafana_overview` | Check Grafana health and visible data sources, dashboards (first 100) and rule groups. |
+| `grafana_alerts` | Count visible rules by state and evaluation health. |
+| `prometheus_targets` | Count active scrape targets by health. |
+| `prometheus_media_health` | Estimate Flodni read timeouts and confirmed playback stalls over 30 minutes. Include current oldest read age, cache bytes and quota. |
+| `loki_media_summary` | Count log lines and lines matching error, timeout, fatal or panic, case-insensitively. |
+| `alertmanager_status` | Count alerts by state and severity. `active_watchdogs` counts the subset of active alerts named Watchdog. Severity counts include suppressed alerts. |
+
+Loki requires a `service` and accepts `window_minutes` of 5, 30 (default) or
+60. For example, `{"service":"plex","window_minutes":30}` checks the Plex
+Compose service. The supported names are `flodni`, `plex`, `tautulli`,
+`sonarr`, `radarr`, `prowlarr`, `bazarr`, `cloud-bridge`, `ncore-list`,
+`seerr`, `lingarr`, `kometa` and `wizarr`. Logs must carry the
+`compose_service` label. When the window contains lines but the pattern
+never matches, the query returns zero. An empty window stays unknown.
+Matches can be harmless. No log text, metric
+labels, alert annotations or user-supplied query expressions are exposed.
+
+The query tools keep zero readings distinct from empty results (`no_data`)
+and errors (`unavailable`). Missing samples can reflect collection gaps.
+Prometheus estimates counter increases over the window, so they can be
+fractional. Signals cover the monitored services across all instances.
+They cannot attribute a timeout to a specific movie or viewer.
+
 ### Request limits
 
 Integration probes use fixed GET endpoints and bounded responses of up to

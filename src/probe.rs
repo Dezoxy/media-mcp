@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, task::JoinSet, time::timeout};
 
+// Request summaries without alert instances or rule expressions.
+pub const GRAFANA_RULES: &str = "/api/prometheus/grafana/api/v1/rules?limit_alerts=0&compact=true";
+
 pub const SERVICES: &[&str] = &[
     "flodni",
     "plex",
@@ -245,7 +248,7 @@ impl<'a> Check<'a> {
                     for (label, path) in [
                         ("datasources", "/api/datasources"),
                         ("dashboards_first_100", "/api/search?type=dash-db&limit=100"),
-                        ("rule_groups", "/api/prometheus/grafana/api/v1/rules"),
+                        ("rule_groups", GRAFANA_RULES),
                     ] {
                         let result = self.get(path).await.and_then(|v| {
                             let array = if label == "rule_groups" {
@@ -253,7 +256,12 @@ impl<'a> Check<'a> {
                             } else {
                                 &v
                             };
-                            array.as_array().map(|a| json!(a.len())).ok_or(INVALID)
+                            let count = array.as_array().ok_or(INVALID)?.len();
+                            Ok(json!(if label == "dashboards_first_100" {
+                                count.min(100)
+                            } else {
+                                count
+                            }))
                         });
                         self.details[label] = result.unwrap_or_else(|error| json!(error));
                     }
@@ -281,6 +289,7 @@ fn safe_version(raw: &str) -> Option<String> {
     let core = raw.trim_start_matches('v').split('-').next()?;
     (core.len() <= 40
         && core.contains('.')
+        && core.parse::<std::net::Ipv4Addr>().is_err()
         && core
             .split('.')
             .all(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())))
@@ -338,6 +347,17 @@ impl Registry {
 
     pub fn enabled(&self, name: &str) -> bool {
         self.endpoints.iter().any(|e| e.name == name)
+    }
+
+    pub async fn grafana_overview(&self) -> Result<Value> {
+        let endpoint = self
+            .endpoints
+            .iter()
+            .find(|e| e.name == "grafana")
+            .ok_or("disabled")?;
+        Ok(Check::new(&self.client, endpoint)
+            .report(View::Diagnostics)
+            .await)
     }
 
     pub async fn read_health(&self, name: &'static str) -> Result<(bool, Value)> {

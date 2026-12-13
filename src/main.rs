@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod alerts;
 mod arr;
 mod collections;
 mod config;
@@ -6,6 +7,7 @@ mod downloads;
 mod flodni;
 mod http;
 mod metrics;
+mod monitoring;
 mod playback;
 mod probe;
 mod requests;
@@ -198,7 +200,8 @@ async fn serve() -> Result<(), &'static str> {
         + Media::library_tools()
         + Media::download_tools()
         + Media::subtitle_tools()
-        + Media::request_tools();
+        + Media::request_tools()
+        + Media::monitoring_tools();
     // Only shared media tools and explicitly enabled providers are callable.
     for tool in tool_router.list_all() {
         let enabled = tool.name.starts_with("media_")
