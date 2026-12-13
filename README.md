@@ -196,6 +196,30 @@ The tools never download or test subtitle files. Lingarr exposes
 its version via `media_versions`. A successful version check says nothing
 about the translation queue.
 
+### Requests and collections
+
+| Tool | Purpose |
+|---|---|
+| `seerr_status` | Read request counts, including overlapping approval and availability states. |
+| `seerr_requests` | Read ten requests per page. Optional `page` starts at 1. Set `pending_only` to true for the pending queue. |
+| `kometa_status` | Report the age of the last Prometheus container observation, counts of scheduled and full run markers in Loki over 24 hours and the total Plex collection count. |
+
+Seerr reports request status separately from media availability for the
+requested standard or 4K variant. Results contain numeric media IDs and up
+to 20 requested seasons per item. The `processing` count includes approved
+requests whose requested variant is unavailable, even without an active
+download. The list can exclude blocklisted media, so its total can differ
+from the count endpoint. Requester identities stay private.
+Wizarr uses the public health endpoint via `media_status`. No invitations,
+codes, contact information or invitation links are requested.
+
+Kometa runs on a schedule. Its tool appears when Prometheus or Loki is
+configured. All three signals are independent. Plex counts include
+collections from any source. Targeted collection, library and test runs
+are excluded. A finish marker does not establish a successful refresh.
+A missing metric is reported as `no_data`, distinct from zero.
+A partial report retains the available signals.
+
 ### Request limits
 
 Integration probes use fixed GET endpoints and bounded responses of up to
