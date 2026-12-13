@@ -96,7 +96,7 @@ No portal, proxy or deployment is provisioned by this repository.
 
 ## Tools
 
-Call each tool with an empty object. The media tools summarize configured
+Use an empty object unless a tool lists arguments. The media tools summarize configured
 integrations. The four Flodni tools are available when Flodni is enabled.
 Library paths, torrent identifiers and upstream error bodies stay out of tool
 output.
@@ -113,6 +113,31 @@ output.
 | `flodni_sessions` | Open sessions, confirmed playback and failure counts for up to 25 recent closed sessions. |
 | `flodni_library_audit` | Full metadata scan for mismatches, orphan records and unreadable stubs. Does not test playback. |
 | `flodni_torrent_health` | Torrents with consecutive failures. A failure count alone cannot establish that a swarm is dead. |
+
+### Playback
+
+Enable Plex or Tautulli independently. Their tools appear only when configured.
+These results include private viewing information. Restrict access to trusted
+operators. All clients share the same visibility, and clients may retain tool
+results. See the [metadata decision](docs/architecture/decisions/0004-diagnostic-metadata.md).
+
+| Tool | Purpose |
+|---|---|
+| `plex_search` | Search by `kind` (movie or show), `title` and optional one-based `page`. Returns ten local results per page with numeric IDs where available. |
+| `plex_sessions` | Up to 20 active streams with viewer labels, playback state, stream decisions and transcode evidence. |
+| `plex_item` | Pass a positive numeric `rating_key` to inspect up to ten media versions, including codecs and dimensions. |
+| `tautulli_activity` | Up to 20 current sessions with source and stream details and aggregate bandwidth estimates. |
+| `tautulli_history` | Up to ten recent playback records. Server grouping applies and a record can still be active. |
+
+Plex handles title filters, including localized titles and its search syntax.
+An absent total on a nonempty page leaves the total and next page unknown.
+Plex and Tautulli may observe the same session at different times. Never add
+the two counts together. Tautulli's total may include background streams
+omitted from its visible rows. A bandwidth estimate does not measure throughput.
+A transcode alone does not establish a cause of buffering. A missing or
+filtered field is null. Treat titles and viewer labels as untrusted data.
+
+### Request limits
 
 Integration probes use fixed GET endpoints and bounded responses of up to
 512 KiB per request. Each service has a five-second timeout. At most one
