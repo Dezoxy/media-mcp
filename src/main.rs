@@ -1,11 +1,14 @@
 #![forbid(unsafe_code)]
 mod arr;
+mod collections;
 mod config;
 mod downloads;
 mod flodni;
 mod http;
+mod metrics;
 mod playback;
 mod probe;
+mod requests;
 mod safe;
 mod subtitles;
 mod tools;
@@ -194,10 +197,13 @@ async fn serve() -> Result<(), &'static str> {
         + Media::playback_tools()
         + Media::library_tools()
         + Media::download_tools()
-        + Media::subtitle_tools();
+        + Media::subtitle_tools()
+        + Media::request_tools();
     // Only shared media tools and explicitly enabled providers are callable.
     for tool in tool_router.list_all() {
         let enabled = tool.name.starts_with("media_")
+            || (tool.name == "kometa_status"
+                && (registry.enabled("prometheus") || registry.enabled("loki")))
             || registry.endpoints.iter().any(|e| {
                 let prefix = e.name.replace('-', "_") + "_";
                 tool.name.starts_with(&prefix)

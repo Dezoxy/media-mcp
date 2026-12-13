@@ -75,6 +75,7 @@ impl Media {
 
 mod downloads;
 mod library;
+mod requests;
 mod subtitles;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
