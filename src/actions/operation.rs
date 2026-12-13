@@ -73,6 +73,32 @@ operations! {
         "Contact trackers for one Radarr movie torrent. Health evidence can affect every file in that torrent.";
     ScrapeEpisode, "flodni_scrape_episode", "flodni", "L2",
         "Contact trackers for one Sonarr episode torrent. Health evidence can affect every episode in a pack.";
+    WizCreate, "wizarr_create_invitation", "wizarr", "L3",
+        "Request one Plex library for a single-use native Wizarr link valid for 24 hours. Saved scope may be unverified. Wizarr can grant all enabled libraries if selection is lost. Access can outlast the link.";
+    WizRevoke, "wizarr_revoke_invitation", "wizarr", "L3",
+        "Delete a pending native Wizarr invitation. Redemption may race deletion. This does not revoke access already granted.";
+    Download, "bazarr_download_subtitles", "bazarr", "L3",
+        "Queue one Bazarr download from an approved search. Uses provider quota. Index checks cannot prevent racing overwrites or prove which job saved a track.";
+    Delete, "media_delete_item", "recovery", "L3",
+        "Remove one verified library entry. Optionally remove its Radarr record. Requires a full offline copy and metadata. Reconcile indexing separately.";
+    Replace, "media_replace_release", "recovery", "L3",
+        "Replace one library entry with a verified release. Requires a full offline copy and metadata. Reconcile indexing separately.";
+    PlexScan, "plex_scan_library_path", "plex", "L3",
+        "Scan the single parent directory of one Plex item. A scan affects siblings and can mark missing items unavailable.";
+    PlexMatch, "plex_fix_match", "plex", "L3",
+        "Rematch one Plex movie or show to the selected candidate. Metadata and watch history can change.";
+    PlexStop, "plex_stop_session", "plex", "L3",
+        "Interrupt the exact current Plex session. A viewer may need to resume manually.";
+    Translate, "lingarr_start_translation", "bazarr", "L3",
+        "Queue English to Hungarian translation through Bazarr’s configured translator. No per-job cost cap. Index checks cannot prevent a racing overwrite.";
+    Retry, "lingarr_retry_translation", "bazarr", "L3",
+        "Resubmit English to Hungarian translation to Bazarr as a new job. Check earlier work first. This can duplicate charges or overwrite a racing result.";
+    Warm, "flodni_retry_warmup", "flodni", "L3",
+        "Retry warmup for one registered file. This can contact peers and consume cache space.";
+    Evict, "flodni_evict_cache_item", "flodni", "L3",
+        "Evict one eligible file from cache. Later playback can require fetching its bytes again.";
+    Repair, "flodni_repair_library_item", "flodni", "L3",
+        "Repair one registered file mapping after a successful scoped read probe. This can contact peers.";
     PlexRefresh, "plex_refresh_metadata", "plex", "L2",
         "Refresh metadata for one Plex movie or episode. Checks local assets and can change metadata and artwork. Plex reports acceptance only.";
 }
@@ -96,12 +122,15 @@ pub(super) struct Outcome {
     pub job: Option<i64>,
     pub job_started_at: Option<i64>,
     pub note: &'static str,
+    // Returned only by the original dispatch after the journal commit.
+    pub delivery: Option<Value>,
 }
 
 impl Outcome {
     pub fn new(state: State, note: &'static str) -> Self {
         Self {
             state,
+            delivery: None,
             job: None,
             job_started_at: None,
             note,
@@ -148,27 +177,108 @@ struct RequestSeason {
     season: i32,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MatchChoice {
+    /// Plex movie or show rating key.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    /// One-based candidate position in the Plex match results.
+    #[schemars(range(min = 1))]
+    choice: i32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Movie,
+    Episode,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MediaTarget {
+    /// Radarr movie ID or Sonarr episode ID. Retries resubmit the same media selection.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    media_type: Kind,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Invite {
+    /// Wizarr server ID.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    #[schemars(range(min = 1))]
+    library_id: i32,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DownloadChoice {
+    /// Radarr movie or Sonarr episode ID for the approved search.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    media_type: Kind,
+    #[schemars(range(min = 1))]
+    candidate_id: i32,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Removal {
+    /// Recovery manifest entry ID.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    remove_record: bool,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    /// Recovery manifest entry ID.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    #[schemars(range(min = 1))]
+    release_id: i32,
+}
 impl Op {
     pub fn preparation_timeout(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
-            Self::ScrapeMovie | Self::ScrapeEpisode => 40,
+            Self::Warm | Self::Evict | Self::Repair | Self::ScrapeMovie | Self::ScrapeEpisode => 40,
             Self::ProbeMovie | Self::ProbeEpisode => 30,
             _ => 18,
         })
     }
 
     pub fn submission_timeout(self) -> std::time::Duration {
-        std::time::Duration::from_secs(if matches!(self, Self::ProbeMovie | Self::ProbeEpisode) {
-            85
-        } else {
-            15
-        })
+        std::time::Duration::from_secs(
+            if matches!(self, Self::Repair | Self::ProbeMovie | Self::ProbeEpisode) {
+                85
+            } else if self == Self::WizCreate {
+                // One write and three readbacks, each with a five-second timeout.
+                22
+            } else {
+                15
+            },
+        )
     }
 
     pub fn needs_readiness(self) -> bool {
         matches!(
             self,
             Self::PlexRefresh
+                | Self::Download
+                | Self::WizCreate
+                | Self::WizRevoke
+                | Self::Delete
+                | Self::Replace
+                | Self::PlexScan
+                | Self::PlexStop
+                | Self::PlexMatch
+                | Self::Warm
+                | Self::Evict
+                | Self::Repair
+                | Self::Translate
+                | Self::Retry
                 | Self::ProbeMovie
                 | Self::ProbeEpisode
                 | Self::SubtitleMovie
@@ -203,7 +313,16 @@ impl Op {
 
     pub fn register(self, server: &mut Actions) -> Result<()> {
         let schema = match self {
-            Self::PlexRefresh => schema_for_input::<Target>(),
+            Self::WizCreate => schema_for_input::<Invite>(),
+            Self::WizRevoke => schema_for_input::<Target>(),
+            Self::Download => schema_for_input::<DownloadChoice>(),
+            Self::Delete => schema_for_input::<Removal>(),
+            Self::Replace => schema_for_input::<Replacement>(),
+            Self::PlexRefresh | Self::PlexScan | Self::PlexStop => schema_for_input::<Target>(),
+            Self::PlexMatch => schema_for_input::<MatchChoice>(),
+            Self::Translate | Self::Retry | Self::Warm | Self::Evict | Self::Repair => {
+                schema_for_input::<MediaTarget>()
+            }
 
             Self::ProbeMovie | Self::ProbeEpisode | Self::ScrapeMovie | Self::ScrapeEpisode => {
                 schema_for_input::<Target>()
@@ -271,7 +390,58 @@ impl Op {
 
     fn parse_spec(self, value: Value) -> Result<Spec> {
         let (id, param) = match self {
-            Self::PlexRefresh => {
+            Self::WizCreate => {
+                let i: Invite = serde_json::from_value(value).map_err(|_| "invalid invitation")?;
+                (i.target_id, Some(i64::from(i.library_id)))
+            }
+            Self::WizRevoke => {
+                let i: Target = serde_json::from_value(value).map_err(|_| "invalid invitation")?;
+                (i.target_id, None)
+            }
+            Self::Download => {
+                let i: DownloadChoice =
+                    serde_json::from_value(value).map_err(|_| "invalid candidate")?;
+                if i.candidate_id < 1 {
+                    return Err("invalid candidate");
+                }
+                // Store the candidate and movie/episode discriminator in the existing numeric argument.
+                (
+                    i.target_id,
+                    Some(
+                        i64::from(i.candidate_id) * 2
+                            + i64::from(matches!(i.media_type, Kind::Episode)),
+                    ),
+                )
+            }
+            Self::Delete => {
+                let i: Removal = serde_json::from_value(value).map_err(|_| "invalid removal")?;
+                (i.target_id, Some(i64::from(i.remove_record)))
+            }
+            Self::Replace => {
+                let i: Replacement =
+                    serde_json::from_value(value).map_err(|_| "invalid release")?;
+                (i.target_id, Some(i64::from(i.release_id)))
+            }
+            Self::PlexMatch => {
+                let input: MatchChoice =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                if input.choice <= 0 {
+                    return Err("invalid Plex choice");
+                }
+                (input.target_id, Some(input.choice.into()))
+            }
+            Self::Translate | Self::Retry | Self::Warm | Self::Evict | Self::Repair => {
+                let input: MediaTarget =
+                    serde_json::from_value(value).map_err(|_| "invalid arguments")?;
+                (
+                    input.target_id,
+                    Some(match input.media_type {
+                        Kind::Movie => 1,
+                        Kind::Episode => 2,
+                    }),
+                )
+            }
+            Self::PlexRefresh | Self::PlexScan | Self::PlexStop => {
                 let input: Target =
                     serde_json::from_value(value).map_err(|_| "invalid arguments")?;
                 (input.target_id, None)
@@ -333,7 +503,9 @@ impl Op {
                 (input.target_id, Some(i64::from(input.monitored)))
             }
         };
-        if id <= 0 {
+        if id <= 0
+            || (matches!(self, Self::WizCreate | Self::Replace) && !param.is_some_and(|n| n > 0))
+        {
             return Err("invalid target");
         }
         Ok(Spec {
@@ -347,6 +519,24 @@ impl Op {
 impl Spec {
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
+            (Op::WizCreate | Op::WizRevoke, _) => super::wizarr::summary(self, scope),
+            (Op::Download, _) => super::download::summary(self, scope),
+            (Op::Translate | Op::Retry, _) => super::translation::summary(self, scope),
+            (Op::Delete | Op::Replace, _) => super::restricted::summary(self, scope),
+            (Op::PlexScan, [section]) if self.param.is_none() => Ok(
+                json!({"section_id":section,"rating_key":self.target,"parent_directory_only":true}),
+            ),
+            (Op::PlexStop, [key, viewer]) if self.param.is_none() => {
+                Ok(json!({"session_key":self.target,"rating_key":key,"viewer_id":viewer}))
+            }
+            (Op::PlexMatch, [section, choice, year, fingerprint])
+                if self.param == Some(*choice) =>
+            {
+                Ok(
+                    json!({"section_id":section,"rating_key":self.target,"choice":choice,"year":year,"candidate_fingerprint":fingerprint.to_string()}),
+                )
+            }
+            (Op::Warm | Op::Evict | Op::Repair, _) => super::guarded::summary(self, scope),
             (Op::PlexRefresh, [1, section]) if self.param.is_none() => Ok(json!({
                 "media_type":"movie","rating_key":self.target,"section_id":section
             })),
@@ -457,6 +647,14 @@ impl Spec {
 
     pub async fn prepare(self, engine: &Engine) -> Result<Prepared> {
         match self.op {
+            Op::PlexScan | Op::PlexMatch | Op::PlexStop => {
+                super::plex_high::prepare(self, engine).await
+            }
+            Op::Warm | Op::Evict | Op::Repair => super::guarded::prepare(self, engine).await,
+            Op::WizCreate | Op::WizRevoke => super::wizarr::prepare(self, engine).await,
+            Op::Download => super::download::prepare(self, engine).await,
+            Op::Translate | Op::Retry => super::translation::prepare(self, engine).await,
+            Op::Delete | Op::Replace => super::restricted::prepare(self, engine).await,
             Op::PlexRefresh => super::plex::prepare(self, engine).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::prepare(self, engine).await
@@ -482,6 +680,16 @@ impl Spec {
     }
     pub async fn dispatch(self, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
         match self.op {
+            Op::PlexScan | Op::PlexMatch | Op::PlexStop => {
+                super::plex_high::dispatch(self, engine, fresh).await
+            }
+            Op::Warm | Op::Evict | Op::Repair => {
+                super::guarded::dispatch(self, engine, fresh).await
+            }
+            Op::WizCreate | Op::WizRevoke => super::wizarr::dispatch(self, engine, fresh).await,
+            Op::Download => super::download::dispatch(self, engine, fresh).await,
+            Op::Translate | Op::Retry => super::translation::dispatch(self, engine, fresh).await,
+            Op::Delete | Op::Replace => super::restricted::dispatch(self, engine, fresh).await,
             Op::PlexRefresh => super::plex::dispatch(self, engine, fresh).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::dispatch(self, engine, fresh).await
@@ -507,6 +715,15 @@ impl Spec {
     }
     pub async fn verify(self, engine: &Engine, record: &Record) -> Result<Outcome> {
         match self.op {
+            Op::PlexScan | Op::PlexMatch | Op::PlexStop => {
+                super::plex_high::verify(self, engine, record).await
+            }
+            Op::Warm | Op::Evict | Op::Repair => super::guarded::verify(self, engine, record).await,
+            Op::Download => super::download::verify(self, engine, record).await,
+            Op::Translate | Op::Retry => super::translation::verify(self, engine, record).await,
+            Op::WizCreate | Op::WizRevoke | Op::Delete | Op::Replace => {
+                super::restricted::verify(self, engine, record).await
+            }
             Op::PlexRefresh => super::plex::verify(self, engine, record).await,
             Op::ProbeMovie | Op::ProbeEpisode | Op::ScrapeMovie | Op::ScrapeEpisode => {
                 super::active::verify(self, engine, record).await

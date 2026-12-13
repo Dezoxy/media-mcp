@@ -9,7 +9,7 @@ service and the trust boundaries of its approval modes.
 | Key | Audience | Question | Scope and selection | Update trigger | Visual verification |
 |---|---|---|---|---|---|
 | SystemContext | Operator, developer | Which systems take part in diagnostics? | Operator, MCP client, optional portal, Media MCP and upstream integrations. Deployment is omitted. | An integration or relationship changes | Reviewed in Structurizr Local |
-| OwnerActionsTarget | Owner, operator, engineer | How does the owner grant and run an exact provider action? | Owner portal and connector, actions instance, default local approval CLI, optional ChatGPT confirmation, SQLite journal, local readiness reporter and provider APIs. Diagnostics and deployment placement omitted. | Action access, approval, readiness, journal or provider boundary changes | Reviewed in the pinned Structurizr renderer |
+| OwnerActionsTarget | Owner, operator, engineer | How does the owner grant and run an exact provider action? | Owner portal and connector, actions instance, default local approval CLI, optional ChatGPT confirmation, SQLite journal, local readiness reporter, recovery helper and provider APIs. Diagnostics and deployment placement omitted. | Action access, approval, readiness, journal or provider boundary changes | Reviewed in the pinned Structurizr renderer |
 
 ## Decisions
 
@@ -44,3 +44,7 @@ implemented action coverage and remaining deployment work see the
 - [0025. Separate Seerr requester and management roles](decisions/0025-seerr-requesters.md)
 - [0026. Limits on subtitle operations](decisions/0026-subtitle-effects.md)
 - [0027. Exact-plan confirmation through trusted ChatGPT](decisions/0027-chatgpt-action-confirmation.md)
+- [0028. Select higher-risk operations individually](decisions/0028-explicit-high-risk-operations.md)
+- [0029. Use Lingarr's configured OpenAI model for subtitle translation](decisions/0029-lingarr-openai.md)
+- [0030. Use the native Wizarr invitation API](decisions/0030-native-wizarr.md)
+- [0031. Use native Bazarr for subtitle writes and translation](decisions/0031-native-subtitles.md)

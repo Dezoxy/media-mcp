@@ -119,6 +119,7 @@ fn command_state(response: &Value) -> (State, &'static str) {
 
 fn job_outcome(state: State, job: i64, note: &'static str) -> Outcome {
     Outcome {
+        delivery: None,
         state,
         job: Some(job),
         job_started_at: None,

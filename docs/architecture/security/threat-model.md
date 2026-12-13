@@ -10,8 +10,17 @@ provider credentials, stored state, private metadata, media availability,
 external service quotas and spending. TB-4 crosses from a trusted
 local health reporter to the actions service through a private file.
 In opt-in ChatGPT mode, TB-1 also carries confirmation. The trusted ChatGPT
-app must enforce **Always ask** for this integration. The listener trusts the
+app can submit both steps without a human click under **Always Allow**. The
+listener trusts the
 dedicated bearer and cannot attest to a human click.
+A private loopback recovery helper alone sees the operator manifest,
+recovery mount, Arr credentials and scoped library paths. Enforce exclusive
+writer access and preserve claims after any failure. A successful Wizarr
+creation returns a one-time link in the owner chat. Protect chat history
+and disable URL logging in the redemption path. Native Wizarr also lists
+the link. The saved library scope is unverified. Redemption can fall back
+to all enabled libraries or race revocation. See
+[ADR 30](../decisions/0030-native-wizarr.md).
 No production environment is assumed.
 
 ### Threats and mitigations
@@ -23,8 +32,8 @@ No production environment is assumed.
 | T-03 | TB-2 | Tampering or replay after timeout, concurrent calls or a crash | Private journal, single atomic claim, bind policy and preconditions, leave uncertain outcomes unresolved | tested locally | Race two callers and reopen a journal after interrupted dispatch |
 | T-04 | TB-2 | Repudiation or excessive retention | Record sanitized state transitions and expire journal history after 30 days | tested locally | Check terminal events and retention without storing raw requests |
 | T-05 | TB-3 | Secret disclosure, wrong origin or hostile response | Fixed routes, service-specific credentials, no redirects or ambient proxies, bounded bodies and selected output | tested locally | Check headers, redaction and malformed provider replies |
-| T-06 | TB-1, TB-3 | Resource exhaustion or unbounded spending | Limit concurrency, time, call volume and scope. No paid translation execution | tested locally | Exercise quotas, oversize replies and unavailable operations |
-| T-07 | TB-3 | Wrong target or collateral effects | Revalidate identity and readiness. No path input, file replacement, destructive fallbacks or broad retries | tested locally | Change identity, queue or readiness between preview and execution |
+| T-06 | TB-1, TB-3 | Resource exhaustion or unbounded spending | Limit concurrency, time, call volume and scope. Bazarr uses its configured translator without a per-job cost cap. Stale indexes and concurrent writers can allow overwrites ([ADR 31](../decisions/0031-native-subtitles.md)) | tested locally | Exercise quotas, oversize replies and unavailable operations |
+| T-07 | TB-3 | Wrong target or collateral effects | Revalidate identity and readiness. No path input. Bind one enrolled replacement to verified recovery evidence. Disallow broad retries | tested locally | Change identity, queue or readiness between preview and execution |
 | T-08 | TB-3 | False claim of success after provider acceptance | Separate submission, verification and uncertainty | tested locally | Simulate stale job IDs, ambiguous responses and provider errors |
 | T-09 | TB-4 | Missing, stale or caller-controlled readiness | Private single-link file, trusted owner and ancestors, strict format, 30-second validity and recheck before dispatch | consumer tested | Exercise stale, future, malformed, unsafe and busy samples. Verify the actual reporter independently |
 

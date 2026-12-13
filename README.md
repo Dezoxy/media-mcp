@@ -15,7 +15,9 @@ as the default. Diagnostic modes have no action tools.
 Read the [actions readiness checklist](docs/action-readiness.md) before
 enabling the owner listener. It starts with an empty operation allowlist.
 The [operation catalogue](docs/actions.md#operation-catalogue) explains
-which changes can be approved and which stay advisory.
+the 35 operations. The 13 higher-risk names stay advisory until explicitly
+selected in [both lists](docs/actions.md#explicit-l3-execution). Check the
+[provider requirements](providers/README.md) before enabling writes.
 
 ## Run locally
 

@@ -27,14 +27,14 @@ fn single_item<'a>(response: &'a Value, key: &str, target: i64) -> Result<&'a Va
     Ok(item)
 }
 
-fn required_text<'a>(value: &'a Value, key: &str, limit: usize) -> Result<&'a str> {
+pub(super) fn required_text<'a>(value: &'a Value, key: &str, limit: usize) -> Result<&'a str> {
     value[key]
         .as_str()
         .filter(|text| !text.trim().is_empty() && text.len() <= limit)
         .ok_or("missing subtitle preflight evidence")
 }
 
-fn provider_evidence(response: &Value) -> Result<Vec<(&str, bool)>> {
+pub(super) fn provider_evidence(response: &Value) -> Result<Vec<(&str, bool)>> {
     let providers = response["data"]
         .as_array()
         .filter(|entries| (1..=MAX_PROVIDERS).contains(&entries.len()))
@@ -55,7 +55,7 @@ fn provider_evidence(response: &Value) -> Result<Vec<(&str, bool)>> {
     Ok(evidence)
 }
 
-async fn prepare_search(spec: Spec, provider: &Provider) -> Result<Prepared> {
+pub(super) async fn target(spec: Spec, provider: &Provider) -> Result<(Prepared, Value)> {
     let (path, query_key, item_key) = match spec.op {
         Op::SubtitleMovie => ("/api/movies", "radarrid[]", "radarrId"),
         Op::SubtitleEpisode => ("/api/episodes", "episodeid[]", "sonarrEpisodeId"),
@@ -88,12 +88,20 @@ async fn prepare_search(spec: Spec, provider: &Provider) -> Result<Prepared> {
         }
         _ => return Err("invalid subtitle search"),
     };
+    Ok((
+        Prepared {
+            scope,
+            evidence: json!([file, identity, item["sceneName"]]),
+        },
+        item["subtitles"].clone(),
+    ))
+}
+
+async fn prepare_search(spec: Spec, provider: &Provider) -> Result<Prepared> {
+    let (mut target, _) = target(spec, provider).await?;
     let providers = provider.get("/api/providers", &[]).await?;
-    // The engine persists only the approval digest and numeric scope.
-    Ok(Prepared {
-        scope,
-        evidence: json!([file, identity, provider_evidence(&providers)?]),
-    })
+    target.evidence = json!([target.evidence, provider_evidence(&providers)?]);
+    Ok(target)
 }
 
 pub(super) async fn prepare(spec: Spec, engine: &Engine) -> Result<Prepared> {
@@ -105,7 +113,12 @@ pub(super) async fn prepare(spec: Spec, engine: &Engine) -> Result<Prepared> {
     }
 }
 
-fn search_outcome(response: &Value) -> Result<Outcome> {
+fn search_outcome(
+    response: &Value,
+    spec: Spec,
+    fresh: &Prepared,
+    cache: Option<&super::download::Candidates>,
+) -> Result<Outcome> {
     let candidates = response["data"]
         .as_array()
         .filter(|entries| entries.len() <= MAX_CANDIDATES)
@@ -122,10 +135,17 @@ fn search_outcome(response: &Value) -> Result<Outcome> {
     } else {
         "subtitle_search_candidates_found"
     };
-    Ok(Outcome::new(State::Verified, note))
+    let mut outcome = Outcome::new(State::Verified, note);
+    if let Some(cache) = cache {
+        let options = cache.store(spec, fresh, candidates)?;
+        if !options.is_empty() {
+            outcome.delivery = Some(json!({"candidates":options}));
+        }
+    }
+    Ok(outcome)
 }
 
-pub(super) async fn dispatch(spec: Spec, engine: &Engine, _fresh: Prepared) -> Result<Outcome> {
+pub(super) async fn dispatch(spec: Spec, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
     let (path, query_key) = match spec.op {
         Op::SubtitleMovie => ("/api/providers/movies", "radarrid"),
         Op::SubtitleEpisode => ("/api/providers/episodes", "episodeid"),
@@ -135,7 +155,12 @@ pub(super) async fn dispatch(spec: Spec, engine: &Engine, _fresh: Prepared) -> R
         .provider("bazarr")?
         .get(path, &[(query_key, spec.target.to_string())])
         .await?;
-    search_outcome(&response)
+    search_outcome(
+        &response,
+        spec,
+        &fresh,
+        engine.allowed(Op::Download).then_some(&engine.candidates),
+    )
 }
 
 pub(super) async fn verify(spec: Spec, _engine: &Engine, _record: &Record) -> Result<Outcome> {
@@ -185,17 +210,38 @@ mod tests {
     }
 
     #[test]
-    fn search_exposes_only_fixed_notes_without_a_job_identifier() {
-        let response = json!({"data":[{"provider":"provider","subtitle":"private","language":"en","url":"private"}]});
-        let outcome = search_outcome(&response).unwrap();
+    fn search_exposes_sanitized_candidates_without_a_job_identifier() {
+        let response = json!({"data":[{"provider":"synthetic","subtitle":"private","language":"en",
+            "forced":"False","hearing_impaired":"False","original_format":"False","score":93,"url":"private"}]});
+        let spec = Spec {
+            op: Op::SubtitleMovie,
+            target: 8,
+            param: None,
+        };
+        let fresh = Prepared {
+            scope: vec![5],
+            evidence: json!([
+                ["/movie.mkv", ["tt8", "Movie", 2024], null],
+                [["synthetic", true]]
+            ]),
+        };
+        let cache = super::super::download::Candidates::default();
+        let search = |value: &Value| search_outcome(value, spec, &fresh, Some(&cache));
+        let outcome = search(&response).unwrap();
         assert_eq!(outcome.state, State::Verified);
         assert!(outcome.job.is_none());
         assert_eq!(outcome.note, "subtitle_search_candidates_found");
+        let delivery = outcome.delivery.unwrap();
+        assert_eq!(delivery["candidates"][0]["score"], 93);
+        assert_eq!(delivery["candidates"][0]["provider"], "synthetic");
+        assert_eq!(delivery["candidates"][0]["language"], "en");
+        assert!(delivery["candidates"][0]["candidate_id"].as_i64().unwrap() > 0);
+        assert!(!delivery.to_string().contains("private"));
         assert_eq!(
-            search_outcome(&json!({"data":[]})).unwrap().note,
+            search(&json!({"data":[]})).unwrap().note,
             "subtitle_search_no_candidates"
         );
-        assert!(search_outcome(&json!({"data":[{}]})).is_err());
-        assert!(search_outcome(&json!({"data":null})).is_err());
+        assert!(search(&json!({"data":[{}]})).is_err());
+        assert!(search(&json!({"data":null})).is_err());
     }
 }

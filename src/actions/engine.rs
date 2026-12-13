@@ -33,6 +33,7 @@ pub(super) fn now() -> Result<i64> {
 
 pub(super) struct Engine {
     approval: super::Approval,
+    pub(super) candidates: super::download::Candidates,
     providers: BTreeMap<String, Provider>,
     allowed: Vec<Op>,
     journal: Arc<Journal>,
@@ -75,6 +76,9 @@ impl Engine {
         let mut required: BTreeSet<_> = allowed.iter().map(|op| op.provider()).collect();
         for op in &allowed {
             match op {
+                Op::Warm | Op::Evict | Op::Repair => {
+                    required.extend(["sonarr", "radarr"]);
+                }
                 Op::ProbeEpisode | Op::ScrapeEpisode => {
                     required.insert("sonarr");
                 }
@@ -112,6 +116,7 @@ impl Engine {
         journal.maintain(now()?)?;
         let instance = Arc::new(Self {
             approval: settings.approval,
+            candidates: Default::default(),
             providers,
             readiness_file: settings.readiness_file.map(|p| base.join(p)),
             allowed,
@@ -137,6 +142,10 @@ impl Engine {
 
     pub fn tokens(&self) -> impl Iterator<Item = &str> {
         self.providers.values().map(|p| p.token.as_str())
+    }
+
+    pub(super) fn allowed(&self, op: Op) -> bool {
+        self.allowed.contains(&op)
     }
 
     pub fn provider(&self, name: &str) -> Result<&Provider> {
@@ -187,13 +196,13 @@ impl Engine {
 
     fn check_readiness(&self, op: Op) -> Result<()> {
         if op.needs_readiness() {
-            super::readiness::check(self.readiness_file.as_deref(), now()?)?;
+            super::readiness::check(self.readiness_file.as_deref(), now()?, op)?;
         }
         Ok(())
     }
 
     pub async fn propose(&self, spec: Spec) -> Result<Value> {
-        if !self.allowed.contains(&spec.op) {
+        if !self.allowed(spec.op) {
             return Err("operation disabled");
         }
         self.check_readiness(spec.op)?;
@@ -201,10 +210,18 @@ impl Engine {
             .await
             .map_err(|_| "planning timed out")??;
         let binding = self.binding(spec, &prepared)?;
+        // Selected titles are display-only. The journal stores numeric scope,
+        // and the digest binds both names and the provider identity.
+        let candidate = (spec.op == Op::PlexMatch)
+            .then(|| json!({"title":prepared.evidence["target"]["name"],"year":prepared.evidence["target"]["year"]}));
         let record = self
             .db(move |db, t| db.propose(spec, &binding, &prepared.scope, t))
             .await?;
-        self.describe(&record)
+        let mut description = self.describe(&record)?;
+        if let Some(candidate) = candidate {
+            description["selected_candidate"] = candidate;
+        }
+        Ok(description)
     }
 
     fn describe(&self, record: &Record) -> Result<Value> {
@@ -217,7 +234,7 @@ impl Engine {
 
     async fn load(&self, id: String) -> Result<Record> {
         let record = self.db(move |db, t| db.get(&id, t)).await?;
-        if !self.allowed.contains(&record.spec.op) || !record.binding.starts_with(&self.policy) {
+        if !self.allowed(record.spec.op) || !record.binding.starts_with(&self.policy) {
             return Err("action policy changed");
         }
         record.spec.summary(&record.scope)?;
@@ -318,7 +335,14 @@ impl Engine {
             _ => Outcome::new(State::Stale, "revalidation_failed"),
         };
         let read_back = record.spec.op.read_back() && result.state == State::Accepted;
-        let saved = self.finish(record, result).await?;
+        let mut result = result;
+        let delivery = result.delivery.take();
+        let mut saved = self.finish(record, result).await?;
+        if saved["state"] == "verified"
+            && let Some(delivery) = delivery
+        {
+            saved["delivery"] = delivery;
+        }
         // Persist the provider acknowledgment before an independent read.
         if read_back && let Ok(observed) = self.verify(plan.id).await {
             return Ok(observed);

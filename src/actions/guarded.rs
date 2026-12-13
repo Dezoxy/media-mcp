@@ -1,0 +1,191 @@
+//! Exact-target operations whose providers enforce the final write preconditions.
+use super::{
+    Op, Result, Spec, active,
+    engine::Engine,
+    journal::{Record, State},
+    operation::{Outcome, Prepared},
+};
+use reqwest::Method;
+use serde_json::{Value, json};
+
+pub(super) fn fingerprint(v: &Value) -> Result<&str> {
+    v.as_str()
+        .filter(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
+        })
+        .ok_or("provider did not bind target")
+}
+
+fn file_action(op: Op) -> Result<(&'static str, &'static str)> {
+    match op {
+        Op::Warm => Ok(("retry-warmup", "queued")),
+        Op::Evict => Ok(("evict-cache", "evicted")),
+        Op::Repair => Ok(("repair", "repaired")),
+        _ => Err("invalid file operation"),
+    }
+}
+
+pub(super) fn language(value: &Value) -> Result<i64> {
+    let text = value
+        .as_str()
+        .filter(|s| (2..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase()))
+        .ok_or("invalid language")?;
+    Ok(text.bytes().fold(0, |n, b| n * 256 + i64::from(b)))
+}
+pub(super) fn decode(n: i64) -> Result<String> {
+    let text = String::from_utf8(
+        n.to_be_bytes()
+            .into_iter()
+            .skip_while(|c| *c == 0)
+            .collect(),
+    )
+    .map_err(|_| "invalid language")?;
+    if language(&json!(text))? != n {
+        return Err("invalid language");
+    }
+    Ok(text)
+}
+
+pub(super) fn summary(spec: Spec, scope: &[i64]) -> Result<Value> {
+    match (spec.op, spec.param, scope) {
+        (Op::Warm | Op::Evict | Op::Repair, Some(1), [tmdb, file, index, replacement]) => Ok(
+            json!({"radarr_id":spec.target,"tmdb_id":tmdb,"file_id":file,"file_index":index,"replacement_index":replacement}),
+        ),
+        (
+            Op::Warm | Op::Evict | Op::Repair,
+            Some(2),
+            [series, season, episode, file, index, replacement],
+        ) => Ok(
+            json!({"sonarr_episode_id":spec.target,"series_id":series,"season":season,"episode":episode,"file_id":file,"file_index":index,"replacement_index":replacement}),
+        ),
+        _ => Err("invalid guarded scope"),
+    }
+}
+fn file_plan(spec: Spec, mut resolved: Prepared, input: Value, v: &Value) -> Result<Prepared> {
+    if v["eligible"] != true
+        || ["hash", "file_index", "path", "action"]
+            .iter()
+            .any(|k| v[*k] != input[*k])
+        || v["size"] != resolved.evidence["size"]
+    {
+        return Err("file action is ineligible");
+    }
+    let replacement = match (spec.op, v["replacement_file_index"].as_i64()) {
+        (Op::Repair, Some(n)) if n > 0 && n <= i64::from(i32::MAX) && v["file_index"] != n => n,
+        (Op::Warm | Op::Evict, None) if v["replacement_file_index"].is_null() => 0,
+        _ => return Err("invalid replacement evidence"),
+    };
+    resolved.scope.push(replacement);
+    summary(spec, &resolved.scope)?;
+    resolved.evidence = json!({"hash":input["hash"],"file_index":input["file_index"],"path":input["path"],"preview_id":fingerprint(&v["preview_id"])?});
+    Ok(resolved)
+}
+
+pub(super) async fn prepare(spec: Spec, engine: &Engine) -> Result<Prepared> {
+    let (action, _) = file_action(spec.op)?;
+    let op = match spec.param {
+        Some(1) => Op::ProbeMovie,
+        Some(2) => Op::ProbeEpisode,
+        _ => return Err("missing file type"),
+    };
+    let resolved = active::resolve_target(
+        Spec {
+            op,
+            target: spec.target,
+            param: None,
+        },
+        engine,
+    )
+    .await?;
+    let input = json!({"action":action,"hash":resolved.evidence["hash"],"file_index":resolved.scope.last(),"path":resolved.evidence["fuse_path"]});
+    let (code, v) = engine
+        .provider("flodni")?
+        .send(
+            Method::POST,
+            "/api/library/file-action/preview",
+            &[],
+            Some(&input),
+        )
+        .await?;
+    if code != 200 {
+        return Err("file action unavailable");
+    }
+    file_plan(spec, resolved, input, &v)
+}
+
+pub(super) async fn dispatch(spec: Spec, engine: &Engine, fresh: Prepared) -> Result<Outcome> {
+    let unknown = Outcome::new(State::Unknown, "guarded_submission_unconfirmed");
+    let (action, status) = file_action(spec.op)?;
+    let (code, v) = engine
+        .provider("flodni")?
+        .send(
+            Method::POST,
+            &format!("/api/library/file-action/{action}"),
+            &[],
+            Some(&fresh.evidence),
+        )
+        .await?;
+    if code == 200
+        && v["status"] == status
+        && v["action"] == action
+        && ["hash", "file_index", "path", "preview_id"]
+            .iter()
+            .all(|k| v[*k] == fresh.evidence[*k])
+        && (spec.op != Op::Repair
+            || v["replacement_file_index"].as_i64() == fresh.scope.last().copied())
+    {
+        return Ok(match spec.op {
+            Op::Warm => Outcome::new(State::Accepted, "warmup_queued"),
+            Op::Repair => Outcome::new(State::Verified, "mapping_repaired"),
+            Op::Evict => Outcome::new(State::Verified, "file_evicted"),
+            _ => unknown,
+        });
+    }
+    Ok(unknown)
+}
+pub(super) async fn verify(_spec: Spec, _engine: &Engine, record: &Record) -> Result<Outcome> {
+    // A later cache observation cannot identify the original submission.
+    Ok(if record.state == State::Accepted {
+        Outcome::new(State::Accepted, "warmup_queued")
+    } else {
+        Outcome::new(State::Unknown, "guarded_submission_unconfirmed")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn eviction_bindings_are_exact() {
+        let spec = Spec {
+            op: Op::Evict,
+            target: 7,
+            param: Some(1),
+        };
+        let input = json!({"action":"evict-cache","file_index":2,"path":"movies/example.mkv","hash":"b".repeat(40)});
+        let mut v = input.clone();
+        v["eligible"] = json!(true);
+        v["size"] = json!(90);
+        v["preview_id"] = json!("c".repeat(64));
+        let resolve = || Prepared {
+            scope: vec![3, 4, 2],
+            evidence: json!({"size":90}),
+        };
+        assert!(file_plan(spec, resolve(), input.clone(), &v).is_ok());
+        for key in [
+            "path",
+            "hash",
+            "action",
+            "file_index",
+            "preview_id",
+            "size",
+            "eligible",
+        ] {
+            let mut copy = v.clone();
+            copy[key] = Value::Null;
+            assert!(file_plan(spec, resolve(), input.clone(), &copy).is_err());
+        }
+    }
+}

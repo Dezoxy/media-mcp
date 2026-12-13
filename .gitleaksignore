@@ -1,0 +1,2 @@
+# Synthetic Plex fixture in the original PR commit. Scope this exception to that line and commit.
+dbd186ae068a49b4a77b2bc4d9b44044be0dd419:tests/test_media_action_plex_high.py:generic-api-key:17

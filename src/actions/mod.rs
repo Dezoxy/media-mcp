@@ -5,15 +5,22 @@ mod advisory;
 mod arr;
 mod cancel;
 mod client;
+mod download;
 mod engine;
 mod followup;
+mod guarded;
 mod journal;
 mod local;
 mod operation;
 mod plex;
+mod plex_high;
+mod plex_targets;
 mod readiness;
+mod restricted;
 mod seerr;
 mod subtitles;
+mod translation;
+mod wizarr;
 
 use engine::Engine;
 use operation::{Op, Spec};
@@ -46,10 +53,38 @@ struct Settings {
     approval: Approval,
     #[serde(default)]
     allow: Vec<String>,
+    // Existing installations already list the entire preview catalogue in allow.
+    // Replacing the binary alone must not grant new write permissions.
+    #[serde(default)]
+    execute_l3: Vec<String>,
     state_dir: Option<PathBuf>,
     readiness_file: Option<PathBuf>,
     #[serde(default)]
     providers: BTreeMap<String, client::ProviderSettings>,
+}
+
+impl Settings {
+    fn routes(&self) -> Result<Vec<(&str, Option<Op>)>> {
+        let mut selected = BTreeSet::new();
+        for name in &self.execute_l3 {
+            if !selected.insert(name) || !Op::parse(name).is_some_and(|op| op.risk() == "L3") {
+                return Err("invalid high-risk execution selection");
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let mut routes = Vec::new();
+        for name in &self.allow {
+            if !seen.insert(name) {
+                return Err("duplicate operation");
+            }
+            let operation = Op::parse(name).filter(|op| op.risk() != "L3" || selected.remove(name));
+            routes.push((name.as_str(), operation));
+        }
+        if !selected.is_empty() {
+            return Err("high-risk execution requires an allowed operation");
+        }
+        Ok(routes)
+    }
 }
 
 pub(super) fn reject_mixed_config(actions: bool) -> Result<()> {
@@ -103,13 +138,9 @@ pub(super) async fn serve() -> Result<()> {
         operations: Vec::new(),
         tool_router: Actions::tool_router(),
     };
-    let mut seen = BTreeSet::new();
     let mut enabled = Vec::new();
-    for name in &settings.allow {
-        if !seen.insert(name) {
-            return Err("duplicate operation");
-        }
-        if let Some(op) = Op::parse(name) {
+    for (name, operation) in settings.routes()? {
+        if let Some(op) = operation {
             op.register(&mut server)?;
             enabled.push(op);
         } else {
@@ -170,7 +201,7 @@ impl ServerHandler for Actions {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_instructions(if self.approval == Approval::ChatGpt && self.engine.is_some() {
-                "Owner actions. Show the exact pending review to the owner. Require a fresh ChatGPT confirmation for each action_confirm_execute. Never auto-confirm or retry. Advisory tools never grant permission or change a provider."
+                "Owner actions. Show the exact pending review to the owner. Use action_confirm_execute only for an owner-requested exact change. Connector permissions may allow both steps without a click. Never retry. Advisory tools never grant permission or change a provider."
             } else {
                 "Owner actions. Advisory tools never grant permission or change a provider. Approval is unavailable over MCP."
             })
@@ -313,7 +344,7 @@ struct Confirmation {
 #[tool_router(router=chat_execution)]
 impl Actions {
     #[tool(
-        description = "Confirm and execute this exact change once. May change a provider or start acquisition. Require explicit owner confirmation in ChatGPT for this review. Never retry.",
+        description = "Confirm and execute this exact change once. May change a provider or start acquisition. Use only for an owner-requested change with this exact review. Never retry.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -346,5 +377,37 @@ impl Actions {
     async fn action_execute(&self, Parameters(input): Parameters<PlanId>) -> CallToolResult {
         self.apply(move |engine| async move { engine.execute(input.plan_id, None).await })
             .await
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn upgrading_preserves_preview_permissions() {
+        let settings: Settings = toml::from_str(
+            r#"allow = ["plex_refresh_metadata", "plex_stop_session", "media_delete_item"]"#,
+        )
+        .unwrap();
+        let routes = settings.routes().unwrap();
+        assert_eq!(routes[0].1, Some(Op::PlexRefresh));
+        assert!(routes[1].1.is_none() && routes[2].1.is_none());
+    }
+
+    #[test]
+    fn reject_unknown_duplicate_unlisted_or_lower_risk_opt_ins() {
+        for selected in [
+            r#"["unknown"]"#,
+            r#"["plex_refresh_metadata"]"#,
+            r#"["plex_stop_session"]"#,
+            r#"["media_delete_item","media_delete_item"]"#,
+        ] {
+            let config = format!(
+                "allow = [\"media_delete_item\", \"plex_refresh_metadata\"]\nexecute_l3 = {selected}"
+            );
+            let settings: Settings = toml::from_str(&config).unwrap();
+            assert!(settings.routes().is_err());
+        }
     }
 }

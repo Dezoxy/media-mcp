@@ -36,7 +36,8 @@ The listener uses the same Host, Origin, body-size and bearer checks as
 the diagnostic listener. Keep it private. There is no actions stdio mode.
 
 An empty allowlist enables no provider actions. The catalogue covers
-22 approvable operations and 13 advisory tools. Configuring an executable
+22 standard operations and 13 higher-risk previews. Each preview stays static
+until explicitly enabled for execution. Configuring an executable
 operation also exposes status, execution, verification, follow-up and
 summary tools. The only always-present tool is
 `action_catalogue`. Unknown names, duplicate names and unknown TOML
@@ -48,7 +49,7 @@ allow = ["flodni_repair_library_item", "plex_stop_session"]
 
 ### Advisory tools
 
-All of these accept only `target_id` from 1 to 2147483647. It is a
+In preview mode these accept only `target_id` from 1 to 2147483647. It is a
 reference for discussion. These static previews make no provider request,
 never verify the target and never return a plan ID.
 
@@ -60,11 +61,63 @@ never verify the target and never return a plan ID.
 - `plex_scan_library_path`, `plex_fix_match`, `plex_stop_session`
 - `wizarr_create_invitation`, `wizarr_revoke_invitation`
 
+### Explicit L3 execution
+
+A name must occur in both top-level lists. Include only operations whose
+provider contracts have passed a disposable staging trial. Omitting
+`execute_l3` preserves all 13 previews. The following example permits
+one scoped scan and keeps session termination advisory.
+
+```toml
+allow = ["plex_scan_library_path", "plex_stop_session"]
+execute_l3 = ["plex_scan_library_path"]
+state_dir = "state"
+readiness_file = "readiness.json"
+
+[providers.plex]
+url = "http://127.0.0.1:32400"
+api_key_file = "plex.key"
+```
+
+All L3 plans require the existing single-use confirmation and a fresh
+readiness sample. Only session termination allows busy playback.
+Provider rejection, missing evidence or drift blocks planning or dispatch.
+See [ADR 28](architecture/decisions/0028-explicit-high-risk-operations.md).
+
+### Conditional writes
+
+The [provider instructions](../providers/README.md) cover native APIs
+and the recovery helper. Do not enable an operation until its requirements are met.
+
+| Operation | Exact input | Effect |
+|---|---|---|
+| `bazarr_download_subtitles` | `target_id`, `media_type` of movie or episode, `candidate_id` | Queue one native download after index checks. Overwrites remain possible. Use the ID in `delivery.candidates` within five minutes. |
+| `wizarr_create_invitation` | Wizarr server `target_id` and `library_id` | Request one Plex library, one use and 24 hours to redeem. Saved scope unverified. Access may continue after redemption. |
+| `wizarr_revoke_invitation` | Invitation `target_id` | Check for a pending single-use invitation. Deletion can race redemption and does not revoke a Plex share. |
+| `media_delete_item` | Enrollment `target_id` and explicit boolean `remove_record` | Quarantine one enrolled link. Optional removal of the exact Radarr movie record only. |
+| `media_replace_release` | Enrollment `target_id` and `release_id` | Exchange the enrolled link for the preverified local release. The original link remains recoverable. |
+
+Use `[providers.wizarr]` with the private API origin and key file. For
+creation also set `invitation_origin` to the bare HTTPS public join origin.
+The original dispatch returns `delivery.invitation_url` once. The ID in
+`job_id` can select an unused invite for revocation. The chat can retain
+the link. The journal and status tools cannot recover it. Never request
+another link automatically after a timeout. Native Wizarr lists the link.
+Media MCP checks the selected server and library before and after creation.
+The API cannot prove the saved library association. The response reports
+`saved_library_scope: unverified`. Wizarr can grant all enabled libraries
+if no selection resolves. See the
+[native API notes](../providers/wizarr/README.md).
+
+Use `[providers.recovery]` with `url = "http://127.0.0.1:8097"` and its own
+`api_key_file`. A verified filesystem change does not establish that Arr
+and Plex have reindexed it. Check those services separately.
+
 ## ChatGPT confirmation
 
-Set **Always ask** on the separate owner actions app in ChatGPT. This also
-prompts for catalogue reads, planning and status calls. Verify the prompt
-with a disposable target before using real provider credentials. Keep this
+Use **Always ask** for per-call prompts. With **Always Allow**, ChatGPT can
+submit both calls without a separate human click. Choose this only for an
+owner-only connection trusted to make the named changes. Keep this
 route exclusive to the trusted client. Any client with authenticated access
 can send both requests. The server cannot attest to a human click or detect
 a disabled prompt. If this trust boundary is unsuitable, keep local mode.
@@ -327,7 +380,8 @@ A Bazarr provider search can consume quota and reindex media. Even though
 the request uses HTTP GET, only an approved execution can submit it.
 Require fresh readiness evidence and an available provider. Results say
 whether Bazarr reported any candidates. An empty result can also reflect
-provider failures. Candidate references stay private. A missing response
+provider failures. Only numeric candidate IDs and
+sanitized selection details reach the caller. A missing response
 leaves an unknown outcome. Verification never repeats the search.
 
 Lingarr requires the same movie or episode job in the latest 50 requests
@@ -338,11 +392,30 @@ Lingarr can mark a completed job cancelled. A verified result confirms
 the observed status only. It cannot guarantee that no subtitle was written
 or that charges stopped. Inspect the provider when either matters.
 
-Download, translation and retry remain advisory. No tool can supply a
-subtitle path, select a provider handle or authorize spending on a
-translation.
+For compatibility, `lingarr_start_translation` and
+`lingarr_retry_translation` keep their names. Both use the Bazarr API key,
+a Radarr movie ID or Sonarr episode ID as `target_id`, and `media_type`
+of `movie` or `episode`. Retry submits a fresh job after a new review.
+Check the earlier job in Bazarr first. It can still be running.
+
+Bazarr translates an indexed English SRT to Hungarian using its configured
+translator. Configure Lingarr with OpenAI. Usage has no per-job cost cap.
+Native downloads and translations check the index before submitting, but
+racing or unindexed files can be overwritten. Accepted requests have no
+queue ID. Use `action_verify` to observe a matching indexed subtitle later.
+This cannot identify the writer. See the
+[Bazarr setup](../providers/bazarr/README.md).
 
 ## Flodni active checks
+
+The L3 operations `flodni_retry_warmup`, `flodni_evict_cache_item` and
+`flodni_repair_library_item` require both Arr providers and a Flodni build
+with the file-action API and dedicated `file_action` and `read` scopes.
+Supply `media_type` of `movie` or `episode` and the matching Radarr movie or
+Sonarr episode ID as `target_id`. The current import must still identify
+one registered MKV. Repair covers a stale file index in that registration.
+It cannot create missing Arr links. A queued warmup does not prove a cache hit.
+
 
 Use a Radarr movie ID or a Sonarr episode ID as `target_id`. Configure
 the corresponding Arr provider and `[providers.flodni]` with the control
@@ -407,11 +480,18 @@ response confirms acceptance only. A changed timestamp cannot prove
 who refreshed the item. Inspect Plex and resolve the local record after
 independent verification. Never repeat a refresh to test its status.
 
-`plex_scan_library_path` is advisory. Before enabling a directory scan,
-verify the deployed method, the mount as seen by Plex, target reachability,
-library root and effects on sibling files in a separate staging system.
-Never submit a caller-supplied path, drop the path restriction or retry
-another method. Match changes and session termination remain advisory.
+For `plex_scan_library_path`, pass a Plex rating key as `target_id`. The
+server derives one parent directory strictly below the matching section
+root. Check the mount, sibling effects and supported method in staging.
+For `plex_fix_match`, supply a movie or show rating key and a positive
+one-based `choice` from Plex's candidate list. Verify the candidate before
+confirmation. A changed candidate invalidates the plan. For
+`plex_stop_session`, pass the numeric session key from
+`plex_sessions`. The server resolves
+and revalidates the opaque session ID privately. Read the
+[Plex API reference](https://developer.plex.tv/pms/) and test the installed
+version with a disposable session. Never retry a different HTTP method.
+All three operations report acceptance only.
 
 ## Follow up across services
 
@@ -497,11 +577,8 @@ at process restart. It is separate from the durable quotas above.
 
 ## Operation catalogue
 
-The operator selects allowed operations. Every L1 or L2 operation needs
-its own approval. L0 covers diagnostics. High-risk L3 workflows
-only explain their impact and prerequisites. They cannot issue an
-executable ID. The same restriction applies when a provider lacks a safe
-contract for a requested operation.
+L0 covers diagnostics. L1, L2 and explicitly selected L3 changes each
+require their own exact plan. Unselected L3 names cannot issue a plan.
 
 | Area | Eligible after approval | Limit or risk |
 |---|---|---|
@@ -511,7 +588,7 @@ contract for a requested operation.
 | Bazarr | L2 search configured subtitle providers for a single item | May consume provider quota and update indexes. |
 | Lingarr | L2 cancel an eligible request | Processing can race with cancellation. |
 | Flodni | L2 test one file or scrape one torrent | A probe can change automatic failure evidence. A scrape contacts trackers. |
-| Plex | L2 refresh one movie or episode | Can check local assets and update metadata. Directory scans are advisory. |
+| Plex | L2 refresh one movie or episode | Can check local assets and update metadata. L3 scans require a single verified directory. |
 
 For Seerr, verify the configured creation account before issuing a plan
 and again before submitting. Reject admin, management, auto-approval or
@@ -527,11 +604,10 @@ ambiguous, stale or conflicting evidence blocks execution. A fresh check
 cannot reserve an upstream record against concurrent changes. Prefer
 provider-side conditional requests where the provider supports them.
 
-Keep file replacement, deletion, subtitle download, paid translation and
-retry, cache eviction, library repair, invitation management, identity
-rematching and session termination advisory. Never grant infrastructure
-control, arbitrary command execution, user-selected routes or unbounded
-spending. Do not silently substitute a broader action when an API lacks
+Keep unsupported operations advisory. Never grant infrastructure
+control, arbitrary command execution or user-selected routes. Keep
+request quotas in place even for metered translation. Do not silently
+substitute a broader action when an API lacks
 a requested operation.
 
 Limit concurrency and request volume during planning and status checks.

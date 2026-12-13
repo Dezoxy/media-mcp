@@ -11,10 +11,10 @@ A passing pull request establishes software checks. Live operations need a
 separate owner decision and evidence for the intended environment.
 
 For [ChatGPT confirmation](actions.md#chatgpt-confirmation), restrict the
-owner route to the trusted app and set **Always ask**. Rehearse a declined
-execution and check that no provider write occurred. Confirm a fresh plan
-once, verify the result and confirm replay fails. Stop if the client omits
-the prompt or hides the review. The local image test below covers CLI mode.
+owner route to the trusted app. With **Always ask**, test a declined prompt.
+With **Always Allow**, treat the app as having delegated execution authority.
+Verify one disposable change and reject replay. The local image test below
+covers CLI mode.
 
 ## What the repository checks
 
@@ -100,10 +100,9 @@ Never automate the owner prompt for a real instance.
    results and downstream evidence. Expand the allowlist only after
    checking each operation independently.
 
-Keep unsupported scans, file replacement, deletion, subtitle writes,
-translation and retry, warmup retry, cache eviction, library repair,
-rematching, playback termination and invitation changes advisory. A
-preview never authorizes or schedules an action.
+Keep any operation without verified provider support advisory. Each
+[explicit L3 selection](actions.md#explicit-l3-execution) needs a separate
+staging check for stale state, incomplete evidence and duplicate dispatch.
 
 ## Stop and reconcile
 

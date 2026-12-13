@@ -10,7 +10,14 @@ fn step(record: &Record) -> &'static str {
         State::Pending => "local_review",
         State::Approved => "await_dispatch",
         State::Dispatching => "wait_for_status",
-        State::Accepted | State::Running if record.spec.op == Op::PlexRefresh => "reconcile",
+        State::Accepted | State::Running
+            if matches!(
+                record.spec.op,
+                Op::PlexRefresh | Op::PlexStop | Op::PlexMatch | Op::PlexScan | Op::Warm
+            ) =>
+        {
+            "reconcile"
+        }
         State::Accepted | State::Running => "verify_once",
         State::Unknown => "reconcile",
         State::Failed => "inspect_failure",
@@ -90,7 +97,24 @@ fn checks(record: &Record) -> Result<Vec<Value>> {
             list.push(check("flodni_torrent_health", json!({})));
             list.push(check("flodni_sessions", json!({})));
         }
-        (PlexRefresh, _) => {
+        (Download, _) => {
+            let episode = record.spec.param.is_some_and(|p| p % 2 != 0);
+            list.push(if episode {
+                check("bazarr_episode", json!({"sonarr_episode_id":target}))
+            } else {
+                check("bazarr_movie", json!({"radarr_id":target}))
+            });
+        }
+        (WizCreate | WizRevoke, _) => list.push(check("wizarr_status", json!({}))),
+        (Delete | Replace, _) => list.push(check("flodni_library_audit", json!({}))),
+        (PlexStop, _) => list.push(check("plex_sessions", json!({}))),
+        (Warm | Evict | Repair, _) => list.push(check("flodni_library_audit", json!({}))),
+        (Translate | Retry, _) => list.push(if record.spec.param == Some(2) {
+            check("bazarr_episode", json!({"sonarr_episode_id":target}))
+        } else {
+            check("bazarr_movie", json!({"radarr_id":target}))
+        }),
+        (PlexRefresh | PlexScan | PlexMatch, _) => {
             list.push(check("plex_item", json!({"rating_key":target})));
             list.push(check("plex_sessions", json!({})));
         }
@@ -129,6 +153,20 @@ fn limits(op: Op) -> &'static str {
         ScrapeMovie | ScrapeEpisode => {
             "Tracker data cannot establish readability. A missing health entry can reflect sampling."
         }
+        WizCreate | WizRevoke => {
+            "Aggregate status cannot verify one native invitation. Check actual Plex access independently. Never recreate a lost link."
+        }
+        Download => "Inspect the new subtitle track independently.",
+        Delete | Replace => {
+            "Inspect library metadata and the recovery copy before any further changes."
+        }
+        PlexStop | PlexMatch | PlexScan => {
+            "Provider acceptance cannot establish completion. Inspect the item or session independently."
+        }
+        Warm | Evict | Repair => "An acknowledged cache change or probe cannot guarantee playback.",
+        Translate | Retry => {
+            "Check Bazarr before resubmitting. A newly indexed Hungarian subtitle cannot identify the original job."
+        }
         PlexRefresh => {
             "Inspect the exact item in Plex. A timestamp change cannot attribute completion to this request."
         }
@@ -140,7 +178,11 @@ pub(super) fn describe(record: &Record) -> Result<Value> {
     let inspect = matches!(
         record.state,
         State::Verified | State::Failed | State::Unknown | State::Resolved
-    ) || (record.state == State::Accepted && record.spec.op == Op::PlexRefresh);
+    ) || (record.state == State::Accepted
+        && matches!(
+            record.spec.op,
+            Op::PlexRefresh | Op::PlexStop | Op::PlexMatch | Op::PlexScan | Op::Warm
+        ));
     let diagnostics = if inspect { checks(record)? } else { Vec::new() };
     Ok(json!({
         "operation":record.spec.op.name(),"state":record.state,"target_id":record.spec.target,
