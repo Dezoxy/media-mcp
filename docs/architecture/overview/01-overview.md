@@ -25,3 +25,21 @@ For remote clients a portal can enforce OAuth and present a dedicated
 credential to the optional loopback HTTP listener. The portal and local
 connector are external deployment dependencies. The server shares concurrency
 limits across HTTP calls and accepts no browser origins.
+
+### Owner-only actions target
+
+The target design adds an optional actions instance using the same Rust
+binary as diagnostics. A dedicated owner-only portal route and local
+connector reach its separate loopback HTTP listener with a dedicated bearer
+credential. MCP clients request plans and ask the actions instance to
+execute approved plans. Approval is available only through the local owner
+CLI, which grants the exact plan in the private SQLite journal shared
+with the actions instance.
+
+The actions instance claims the approved plan and rechecks policy, provider
+origin and preconditions before dispatching an allowlisted action to a
+media provider, including Flodni. Diagnostic modes remain read-only and
+have no access to the action journal. The actions design is pending
+implementation and deployment.
+
+![Owner-only actions target](embed:OwnerActionsTarget)

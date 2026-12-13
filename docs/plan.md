@@ -23,6 +23,18 @@ product changes in separate commits.
 | S010 | Monitoring diagnostics | Operators can inspect aggregate alerts and fixed media and log queries without retrieving labels or logs | S009 |
 | S011 | Trace a movie or episode | An operator can correlate request, library, import and playback evidence by ID with per-source gaps | S010 |
 | S012 | Optional Lingarr and Wizarr keys | Keys enable bounded request history and aggregate counts without changing public probes | S008, S009 |
+| S013 | Actions architecture and approval policy | Document threats, risk classes and a separately authorized execution path | S012 |
+| S014 | Isolated actions runtime | An explicit owner-only listener exposes only allowed action tools and rejects diagnostic credentials | S013 |
+| S015 | Approval and execution journal | An exact, fresh, locally approved plan can be claimed once and abandoned work cannot replay | S014 |
+| S016 | Single-item monitoring and refresh | Verify monitoring changes and track bounded refresh jobs for Sonarr and Radarr | S015 |
+| S017 | Acquisition controls | Check queue and file conflicts and track scoped searches and additions | S016 |
+| S018 | Seerr decisions | Bind single requests to a limited requester or the exact pending request | S017 |
+| S019 | Subtitle actions | Guard provider lookups and cancellation while keeping overwrite and spend risks advisory | S018 |
+| S020 | Flodni active checks | Resolve one stored target for a gated probe or single-torrent scrape | S019 |
+| S021 | Plex maintenance | Bound metadata refresh and scan scope to a verified library item | S020 |
+| S022 | Cross-service remediation | Coordinate safe next steps and distinguish evidence from a confirmed repair | S021 |
+| S023 | Action observability | Report bounded journal counts and failure signals without private labels | S022 |
+| S024 | Execution readiness | Exercise denial, approval, recovery and result verification across transports and packaging | S023 |
 
 ### Follow-up backlog
 
@@ -30,6 +42,9 @@ product changes in separate commits.
 - [Closed follow-ups](plan/backlog-closed.md)
 
 ## Part C — Step details
+
+The [actions design](actions.md) records the approval, risk and provider
+contracts for S013 through S024. These steps require no live writes.
 
 The first product step implements bounded metadata
 requests to Flodni. The tests exercise the MCP entry point.
@@ -66,6 +81,7 @@ separately approved release tag.
 | 2026-12-13 | S010 | Monitoring diagnostics | [S010.md](plan/steps/S000-S019/S010.md) |
 | 2026-12-13 | S011 | Trace a movie or episode | [S011.md](plan/steps/S000-S019/S011.md) |
 | 2026-12-13 | S012 | Optional Lingarr and Wizarr keys | [S012.md](plan/steps/S000-S019/S012.md) |
+| 2026-12-13 | S013 | Actions architecture and approval policy | [S013.md](plan/steps/S000-S019/S013.md) |
 
 ### In flight
 

@@ -5,6 +5,10 @@ By default an MCP client launches the executable over stdio without a
 listener. An optional Streamable HTTP transport serves the same tools.
 Neither mode stores a database or requests media bytes.
 
+The [actions roadmap](docs/actions.md) describes the separate owner-only
+service and approval requirements. Diagnostic credentials grant no MCP
+action tools.
+
 ## Run locally
 
 Build with stable Rust, a C toolchain and CMake for the TLS dependency.

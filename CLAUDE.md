@@ -1,7 +1,7 @@
 # Media MCP
 
-Build a Rust MCP server for private media operators. Start with read-only
-Flodni diagnostics. See [README](README.md) and [the plan](docs/plan.md).
+Build a Rust MCP server for private media operators. Keep diagnostics
+read-only by default. See [README](README.md) and [the plan](docs/plan.md).
 
 ## Boundaries
 
@@ -11,6 +11,9 @@ Flodni diagnostics. See [README](README.md) and [the plan](docs/plan.md).
   fixtures, tool errors and logs. Use synthetic data for tests.
 - No arbitrary URL, file access or command tools. Do not fetch media for
   metadata diagnostics. Bound time, memory, concurrency and result sizes.
+- Isolate optional actions in an owner-only process. Require fresh local
+  approval for each exact action. Never approve over MCP or retry uncertain
+  submissions automatically. Keep advisory operations ineligible to execute.
 - Ask the owner before changing auth, adding writes or deploying. Use a
   branch off main and a PR. Merge and release need separate approval.
 
