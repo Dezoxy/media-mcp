@@ -30,6 +30,8 @@ jobs:
         run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_http.py
       - name: Test multi-integration MCP client
         run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p test_integrations.py
+      - name: Test provider tools through MCP with synthetic data
+        run: MEDIA_MCP_BIN=target/debug/media-mcp python3 -m unittest discover -s tests -p 'test_media*.py'
       - run: python3 -m unittest discover -s tests -p test_release.py
       - name: Validate release tag and source checks
         if: github.ref_type == 'tag'

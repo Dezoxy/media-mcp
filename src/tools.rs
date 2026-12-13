@@ -72,3 +72,18 @@ impl Media {
         self.run(playback::tautulli_history(&self.registry)).await
     }
 }
+
+mod library;
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    /// One-based page of ten records. Defaults to 1.
+    page: Option<NonZeroU16>,
+}
+
+impl Page {
+    fn number(self) -> NonZeroU16 {
+        self.page.unwrap_or(NonZeroU16::MIN)
+    }
+}

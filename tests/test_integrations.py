@@ -189,7 +189,9 @@ class MediaIntegrations(MediaMcpProcess):
     def test_environment_credentials_are_isolated(self):
         self.start_with_environment()
         definitions = self.request("tools/list", {})["tools"]
-        self.assertEqual({tool["name"] for tool in definitions}, TOOLS)
+        self.assertEqual({tool["name"] for tool in definitions}, TOOLS | {
+            "sonarr_missing", "sonarr_queue", "sonarr_history", "sonarr_episode",
+        })
         for tool in definitions:
             self.assertTrue(tool["annotations"]["readOnlyHint"])
         rows = self.connectivity()
