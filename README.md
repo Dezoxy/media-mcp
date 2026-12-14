@@ -305,6 +305,7 @@ A partial report retains the available signals.
 |---|---|
 | `grafana_overview` | Check Grafana health and visible data sources, dashboards (first 100) and rule groups. |
 | `grafana_alerts` | Count visible rules by state and evaluation health. |
+| `prometheus_alerts` | Count local firing and pending alerts, the firing Watchdog subset, and critical and warning severities across both states. Use Grafana Cloud for Cloud-managed rules, silences and notification delivery. |
 | `prometheus_targets` | Count active scrape targets by health. |
 | `prometheus_media_health` | Estimate Flodni read timeouts and confirmed playback stalls over 30 minutes. Include current oldest read age, cache bytes and quota. |
 | `loki_media_summary` | Count log lines and lines matching error, timeout, fatal or panic, case-insensitively. |

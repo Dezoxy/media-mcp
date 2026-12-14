@@ -15,6 +15,7 @@ PRIVATE_TARGET = "Synthetic private scrape target"
 GRAFANA_RULES = "/api/prometheus/grafana/api/v1/rules?limit_alerts=0&compact=true"
 GRAFANA_DASHBOARDS = "/api/search?type=dash-db&limit=100"
 PROMETHEUS_TARGETS = "/api/v1/targets?state=active"
+PROMETHEUS_ALERTS = "/api/v1/alerts"
 ALERTMANAGER_ALERTS = "/api/v2/alerts"
 FLODNI_QUERIES = {
     "timeouts_30m": "sum(increase(flodni_fuse_read_timeouts_total[30m]))",
@@ -135,6 +136,32 @@ class MediaMonitoring(MediaMcpProcess):
         })
         self.assertEqual(prometheus_calls, [("GET", PROMETHEUS_TARGETS, None, None, None)])
         self.assertEqual(alertmanager_calls, [("GET", ALERTMANAGER_ALERTS, None, None, None)])
+
+    def test_prometheus_alerts_uses_fixed_read_and_returns_only_counts(self):
+        alerts = [{
+            "state": state,
+            "labels": {"severity": severity, "alertname": name, "instance": PRIVATE_IP},
+            "annotations": {"description": PRIVATE_LOG},
+        } for state, severity, name in (
+            ("firing", "critical", PRIVATE_RULE),
+            ("pending", "warning", PRIVATE_RULE),
+            ("firing", "none", "Watchdog"),
+            ("pending", "none", "Watchdog"),
+        )]
+        prometheus, calls, _ = self.upstream({
+            PROMETHEUS_ALERTS: {"status": "success", "data": {"alerts": alerts}},
+        })
+        self.start({"PROMETHEUS_URL": prometheus})
+        self.assertEqual(self.report("prometheus_alerts"), {
+            "total": 4, "firing": 2, "pending": 2, "firing_watchdogs": 1,
+            "critical": 1, "warning": 1,
+        })
+        names = {tool["name"] for tool in self.request("tools/list", {})["tools"]}
+        self.assertIn("prometheus_alerts", names)
+        self.assertTrue(names.isdisjoint({
+            "alertmanager_status", "grafana_alerts", "grafana_overview", "loki_media_summary",
+        }))
+        self.assertEqual(calls, [("GET", PROMETHEUS_ALERTS, None, None, None)])
 
     def test_fixed_flodni_metrics_distinguish_zero_no_data_and_invalid_responses(self):
         responses = {

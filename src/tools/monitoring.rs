@@ -59,6 +59,21 @@ impl Media {
     }
 
     #[tool(
+        description = "Count local Prometheus alert instances by state and severity. Firing watchdogs are a subset of firing alerts. Counts cover local rule evaluation. Use Grafana Cloud for Cloud rules, notification delivery and silences.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn prometheus_alerts(&self) -> CallToolResult {
+        self.run(async {
+            let response = self
+                .registry
+                .read("prometheus", "/api/v1/alerts", &[])
+                .await?;
+            alerts::prometheus(&response)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Report estimated Flodni read timeouts and confirmed playback stalls over 30 minutes, oldest current read and cache usage in bytes. Missing samples stay unknown.",
         annotations(read_only_hint = true, destructive_hint = false)
     )]

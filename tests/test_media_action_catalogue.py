@@ -144,7 +144,7 @@ class MediaDiagnosticCatalogue(MediaMcpProcess):
         self.assertCountEqual([row["name"] for row in rows if row["enabled"]], keyed + public)
         tools = self.request("tools/list", {})["tools"]
         names = {tool["name"] for tool in tools}
-        self.assertEqual(len(names), 45)
+        self.assertEqual(len(names), 46)
         self.assertTrue(names.isdisjoint(MONITORING | IMPACTFUL | ADVISORY | LIFECYCLE))
         for tool in tools:
             with self.subTest(tool=tool["name"]):

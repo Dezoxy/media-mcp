@@ -13,7 +13,7 @@ from test_integrations import (
 PLEX_TOKEN = "fixture-kometa-plex-token"
 METRIC_LABEL = "synthetic-private-container-label"
 COLLECTION_TITLE = "Synthetic private collection name"
-PROMETHEUS_TOOLS = {"prometheus_targets", "prometheus_media_health"}
+PROMETHEUS_TOOLS = {"prometheus_targets", "prometheus_alerts", "prometheus_media_health"}
 LOKI_TOOLS = {"loki_media_summary"}
 PROMETHEUS_PATH = "/api/v1/query"
 LOKI_PATH = "/loki/api/v1/query"
