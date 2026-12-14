@@ -44,7 +44,12 @@ pub(super) struct Engine {
 }
 
 impl Record {
+    pub(super) fn legacy_recovery(&self) -> bool {
+        super::restricted::legacy_scope(self.spec, &self.scope)
+    }
+
     pub(super) fn review(&self) -> Result<super::Review> {
+        super::restricted::require_current_plan(self.spec, &self.scope)?;
         Ok(super::Review {
             operation: self.spec.op.name().into(),
             target_id: self.spec.target,
@@ -56,10 +61,15 @@ impl Record {
     }
 
     pub fn describe(&self) -> Result<Value> {
+        let impact = if self.legacy_recovery() {
+            "Historical recovery action. Inspect the library entry and Arr record independently."
+        } else {
+            self.spec.op.impact()
+        };
         Ok(json!({
             "plan_id":self.id,"state":self.state,"operation":self.spec.op.name(),
             "target_id":self.spec.target,"scope":self.spec.summary(&self.scope)?,
-            "risk":self.spec.op.risk(),"impact":self.spec.op.impact(),
+            "risk":self.spec.op.risk(),"impact":impact,
             "created_at":self.created,"expires_at":self.expires,"updated_at":self.updated,
             "job_id":self.job,"job_started_at":self.job_started_at,"result":self.note,
         }))
@@ -226,7 +236,10 @@ impl Engine {
 
     fn describe(&self, record: &Record) -> Result<Value> {
         let mut result = record.describe()?;
-        if self.approval == super::Approval::ChatGpt && record.state == State::Pending {
+        if self.approval == super::Approval::ChatGpt
+            && record.state == State::Pending
+            && !record.legacy_recovery()
+        {
             result["review"] = json!(record.review()?);
         }
         Ok(result)
@@ -248,7 +261,10 @@ impl Engine {
     pub async fn follow_up(&self, id: String) -> Result<Value> {
         let record = self.load(id).await?;
         let mut report = super::followup::describe(&record)?;
-        if self.approval == super::Approval::ChatGpt && record.state == State::Pending {
+        if self.approval == super::Approval::ChatGpt
+            && record.state == State::Pending
+            && !record.legacy_recovery()
+        {
             report["owner_step"] = json!("chatgpt_review");
         }
         Ok(report)

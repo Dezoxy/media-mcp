@@ -35,6 +35,7 @@ pub(super) fn review(id: &str, resolve: bool) -> Result<()> {
         if record.state != State::Pending {
             return Err("action is not pending");
         }
+        super::restricted::require_current_plan(record.spec, &record.scope)?;
         "approve"
     };
     let summary =

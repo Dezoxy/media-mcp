@@ -20,7 +20,7 @@ workspace "Media MCP" "Read-only diagnostics and optional, owner-approved media 
         actionOwner = person "Media owner" "Reviews and authorizes exact provider action plans." "Target"
         actionPortal = softwareSystem "Owner-only action portal" "Restricts remote action tools to the media owner." "External,Target"
         connector = softwareSystem "Local action connector" "Forwards requests to the loopback actions listener." "External,Target"
-        recovery = softwareSystem "Recovery helper" "Verifies offline media and metadata before one enrolled library change." "External,Target"
+        recovery = softwareSystem "Recovery helper" "Checks saved metadata and quarantines or exchanges one streaming link." "External,Target"
         readiness = softwareSystem "Local readiness reporter" "Checks playback, storage and maintenance for the owner. Required for gated actions." "External,Target"
         media = softwareSystem "Media MCP" "Provides media tools through a Rust MCP server." {
             actions = container "Actions instance" "Plans and executes provider actions with local approval or opt-in ChatGPT confirmation." "Media MCP Rust binary, loopback HTTP" "Target"

@@ -60,6 +60,34 @@ fn exact_plan_requires_local_approval_and_single_claim() {
 }
 
 #[test]
+fn legacy_recovery_plans_cannot_be_approved_or_claimed() {
+    let (_tmp, _dir, server, owner) = fixture();
+    for (op, param) in [(Op::Delete, Some(1)), (Op::Replace, Some(8))] {
+        let plan = server
+            .propose(
+                Spec {
+                    op,
+                    target: 42,
+                    param,
+                },
+                BINDING,
+                &[1, 41, 43, 1024],
+                NOW,
+            )
+            .unwrap();
+        assert!(plan.review().is_err());
+        assert!(owner.approve(&plan.id, NOW + 1).is_err());
+        assert!(server.claim(&plan.id, NOW + 1).is_err());
+        let current = owner.get(&plan.id, NOW + 1).unwrap();
+        assert_eq!(current.state, State::Pending);
+        assert_eq!(
+            current.describe().unwrap()["scope"]["legacy_protocol"],
+            true
+        );
+    }
+}
+
+#[test]
 fn accepted_running_and_unknown_have_distinct_audit_events() {
     let (_tmp, _dir, server, owner) = fixture();
     let plan = server.propose(spec(8), BINDING, &[], NOW).unwrap();

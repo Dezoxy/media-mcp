@@ -1,6 +1,6 @@
 """Loopback-only Linux sidecar for operator-enrolled recovery entries.
 
-Run under a dedicated unprivileged account. The backup snapshot and enrollment
+Run under a dedicated unprivileged account. The metadata snapshot and enrollment
 manifest must be immutable for the lifetime of the process. The library and
 exchange directories are exclusively writable by this helper during cutover.
 """
@@ -9,12 +9,12 @@ import fcntl
 import hashlib
 import hmac
 import http.client
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
 import stat
 import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 
 def require(condition):
@@ -41,6 +41,22 @@ def child(root, relative):
     return path
 
 
+def virtual_target(target, suffix):
+    require(isinstance(target, str) and target.startswith("/cloud/virtual/"))
+    require(all(part not in ("", ".", "..") and "\\" not in part and "\0" not in part
+                for part in target.split("/")[1:]))
+    require(Path(target).suffix.lower() == suffix)
+    return target
+
+
+def verified_link(path, target):
+    info = path.lstat()
+    require(stat.S_ISLNK(info.st_mode) and info.st_nlink == 1)
+    before = stamp(path)
+    require(os.readlink(path) == target and stamp(path) == before)
+    return before
+
+
 def stamp(path):
     info = path.lstat()
     return [info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns]
@@ -50,7 +66,7 @@ def verified_file(path, expected, size):
     require(stat.S_ISREG(path.lstat().st_mode) and size > 0)
     before = stamp(path)
     require(before[2] == size and path.stat().st_blocks * 512 >= size)
-    with path.open("rb") as stream:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         require(hashlib.file_digest(stream, "sha256").hexdigest() == expected)
     require(before == stamp(path))
     return before
@@ -78,22 +94,18 @@ def rename(source, target, exchange=False):
     sync_dir(target.parent)
 
 
-def provider(kind, method, resource):
+def provider(kind, resource):
     app, port = ("radarr", 7878) if kind == "movie" else ("sonarr", 8989)
     key = Path("/run/secrets/" + app).read_text().strip()
     require(key)
     conn = http.client.HTTPConnection(app, port, timeout=2)
     try:
-        conn.request("GET" if method == "ABSENT" else method, "/api/v3/" + resource, headers={"X-Api-Key": key})
+        conn.request("GET", "/api/v3/" + resource, headers={"X-Api-Key": key})
         response = conn.getresponse()
-        if method == "ABSENT":
-            require(response.status == 404)
-            return True
-        require(response.status in ((200, 202, 204) if method == "DELETE" else (200,)))
-        if method == "GET":
-            raw = response.read(1048577)
-            require(len(raw) <= 1048576)
-            return json.loads(raw)
+        require(response.status == 200)
+        raw = response.read(1048577)
+        require(len(raw) <= 1048576)
+        return json.loads(raw)
     finally:
         conn.close()
 
@@ -103,6 +115,10 @@ class Entry:
         readonly(backup)
         self.backup = backup
         self.exchange = exchange
+        fields = {"id", "media_type", "arr_id", "file_id", "size", "arr_path", "relative_path",
+                  "link", "metadata_size", "metadata_sha256"}
+        require(type(manifest) is dict and set(manifest) in (fields, fields | {"release_id", "release_link"}))
+        require(type(manifest["size"]) is int and manifest["size"] > 0)
         self.entry = manifest
         self.key = positive(manifest["id"])
         self.kind = manifest["media_type"]
@@ -110,38 +126,44 @@ class Entry:
         self.item = positive(manifest["arr_id"])
         self.file_id = positive(manifest["file_id"])
         relative = manifest["relative_path"]
-        require(not relative.startswith(".") and manifest["arr_path"] == "/media/" + relative)
+        require(isinstance(relative, str) and not relative.startswith("."))
+        require(manifest["arr_path"] == "/media/" + relative)
         self.live = child(library, relative)
-        require(self.live.suffix.lower() in (".mkv", ".mp4") and self.live.is_symlink())
-        require(self.live.parent.stat().st_dev == exchange.stat().st_dev)
-        self.initial = stamp(self.live)
-        require(self.live.lstat().st_nlink == 1)
-        require(self.live.parent.resolve() == self.live.parent)
-        self.original = child(backup, str(self.key) + "/original")
+        suffix = self.live.suffix.lower()
+        require(suffix in (".mkv", ".mp4"))
+        self.link = virtual_target(manifest["link"], suffix)
+        self.check_mount()
+        self.initial = verified_link(self.live, self.link)
         self.metadata = child(backup, str(self.key) + "/metadata.json")
-        self.original_id = verified_file(self.original, manifest["sha256"], manifest["size"])
-        self.metadata_id = verified_file(self.metadata, manifest["metadata_sha256"],
-                                         manifest["metadata_size"])
-        require(self.metadata_id[2] <= 2097152)
+        metadata_size = positive(manifest["metadata_size"])
+        require(metadata_size <= 2097152)
+        self.metadata_id = verified_file(self.metadata, manifest["metadata_sha256"], metadata_size)
         doc = json.loads(self.metadata.read_bytes())
+        require(type(doc) is dict and set(doc) == {"item", "file", "link"})
         require(doc["item"]["title"] and doc["item"]["path"] if self.kind == "movie" else doc["item"]["title"])
         require(doc["item"]["id"] == self.item and doc["file"]["id"] == self.file_id)
         require(doc["file"]["size"] == manifest["size"] and doc["file"]["path"] == manifest["arr_path"])
-        require(doc["link"] == manifest["link"] and doc["sha256"] == manifest["sha256"])
+        require(doc["link"] == self.link)
         self.doc = doc
         self.release = None
         if "release_id" in manifest:
             self.release = positive(manifest["release_id"])
             self.incoming = exchange / f"{self.key}-{self.release}.ready"
-            require(self.incoming.stat().st_nlink == 1)
-            self.incoming_id = verified_file(self.incoming, manifest["release_sha256"],
-                                             manifest["release_size"])
+            self.release_link = virtual_target(manifest["release_link"], suffix)
+            require(self.release_link != self.link)
+            self.incoming_id = verified_link(self.incoming, self.release_link)
         self.receipt = exchange / f"{self.key}.claimed"
+        self.completion = exchange / f"{self.key}.completed"
         self.quarantine = exchange / f"{self.key}.removed"
 
+    def check_mount(self):
+        require(self.live.parent.resolve() == self.live.parent)
+        require(self.exchange.resolve() == self.exchange)
+        require(self.live.parent.stat().st_dev == self.exchange.stat().st_dev)
+
     def check_arr(self):
-        item = provider(self.kind, "GET", f"{self.kind}/{self.item}")
-        file = provider(self.kind, "GET", f"{self.kind}file/{self.file_id}")
+        item = provider(self.kind, f"{self.kind}/{self.item}")
+        file = provider(self.kind, f"{self.kind}file/{self.file_id}")
         require(item["id"] == self.item and item["hasFile"] is True)
         require(file["id"] == self.file_id and file["path"] == self.entry["arr_path"])
         require(file["size"] == self.entry["size"])
@@ -152,31 +174,31 @@ class Entry:
             require(item["episodeFileId"] == self.file_id)
             for name in ("seriesId", "seasonNumber", "episodeNumber"):
                 require(item[name] == self.doc["item"][name])
-            episodes = provider("episode", "GET", f"episode?episodeFileId={self.file_id}")
+            episodes = provider("episode", f"episode?episodeFileId={self.file_id}")
             require(len(episodes) == 1 and episodes[0]["id"] == self.item)
         return digest([item, file])
 
     def preview(self, action, body):
-        require(not os.path.lexists(self.receipt) and not os.path.lexists(self.quarantine))
+        require(not any(os.path.lexists(path) for path in (self.receipt, self.completion, self.quarantine)))
         require(positive(body["id"]) == self.key)
         if action == "delete":
-            require(set(body) == {"id", "remove_record"} and type(body["remove_record"]) is bool)
-            require(not body["remove_record"] or self.kind == "movie")
+            require(set(body) == {"id"})
         else:
             require(action == "replace" and set(body) == {"id", "release_id"})
             require(positive(body["release_id"]) == self.release)
-            require(stamp(self.incoming) == self.incoming_id)
-        require(self.live.parent.resolve() == self.live.parent)
+            require(verified_link(self.incoming, self.release_link) == self.incoming_id)
+        self.check_mount()
         arr = self.check_arr()
         readonly(self.backup)
-        require(stamp(self.original) == self.original_id and stamp(self.metadata) == self.metadata_id)
-        require(stamp(self.live) == self.initial and os.readlink(self.live) == self.entry["link"])
-        revision = digest([action, body, self.entry, self.initial, self.original_id, self.metadata_id,
+        require(stamp(self.metadata) == self.metadata_id)
+        require(verified_link(self.live, self.link) == self.initial)
+        revision = digest([action, body, self.entry, self.initial, self.metadata_id,
                            getattr(self, "incoming_id", None), arr])
-        return dict(id=self.key, arr_id=self.item, media_type=self.kind, file_id=self.file_id,
-                    size=self.entry["size"], offline_verified=True, metadata_verified=True,
-                    remove_record=body.get("remove_record", False), release_id=body.get("release_id"),
-                    revision=revision)
+        return {"id": self.key, "arr_id": self.item, "media_type": self.kind, "file_id": self.file_id,
+                    "size": self.entry["size"], "link_verified": True, "metadata_verified": True,
+                    "replacement_link_verified": action == "replace",
+                    "remove_record": False, "release_id": body.get("release_id"),
+                    "revision": revision}
 
     def perform(self, action, body, execute):
         fields = dict(body)
@@ -187,26 +209,28 @@ class Entry:
         require(report["revision"] == expected)
         # Preserve the claim after every failure. An operator must reconcile it.
         with self.receipt.open("x") as stream:
+            json.dump({
+                "revision": expected,
+                "metadata_path": f"{self.key}/metadata.json",
+                "metadata_sha256": self.entry["metadata_sha256"],
+            }, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        sync_dir(self.exchange)
+        require(verified_link(self.live, self.link) == self.initial)
+        if action == "replace":
+            require(verified_link(self.incoming, self.release_link) == self.incoming_id)
+            rename(self.incoming, self.live, exchange=True)
+            require(verified_link(self.live, self.release_link)[:3] == self.incoming_id[:3])
+            require(verified_link(self.incoming, self.link)[:3] == self.initial[:3])
+        else:
+            rename(self.live, self.quarantine)
+            require(verified_link(self.quarantine, self.link)[:3] == self.initial[:3])
+        with self.completion.open("x") as stream:
             stream.write(expected)
             stream.flush()
             os.fsync(stream.fileno())
         sync_dir(self.exchange)
-        require(stamp(self.live) == self.initial)
-        if action == "replace":
-            require(stamp(self.incoming) == self.incoming_id)
-            rename(self.incoming, self.live, exchange=True)
-            require(stamp(self.live)[:3] == self.incoming_id[:3])
-        else:
-            rename(self.live, self.quarantine)
-            require(stamp(self.quarantine)[:3] == self.initial[:3])
-            if report["remove_record"]:
-                # Never ask Arr to recurse into the library or add exclusions.
-                provider("movie", "DELETE", f"movie/{self.item}?deleteFiles=false&addImportExclusion=false")
-                require(provider("movie", "ABSENT", f"movie/{self.item}") is True)
-        with self.receipt.open("a") as stream:
-            stream.write("\ncompleted")
-            stream.flush()
-            os.fsync(stream.fileno())
         return dict(report, status="completed")
 
 
@@ -228,15 +252,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             require(type(body) is dict)
             action, execute = {
-                "/v1/delete/preview": ("delete", False), "/v1/delete": ("delete", True),
-                "/v1/replace/preview": ("replace", False), "/v1/replace": ("replace", True),
+                "/v2/delete/preview": ("delete", False), "/v2/delete": ("delete", True),
+                "/v2/replace/preview": ("replace", False), "/v2/replace": ("replace", True),
             }[self.path]
             entry = self.server.entries[positive(body["id"])]
             with open("/run/locks/media-stack.lock", "rb") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 result = entry.perform(action, body, execute)
             status = 200
-        except Exception:
+        except Exception:  # noqa: BLE001 - Fail closed without exposing local paths or provider details.
             status, result = 409, {"error": "operation blocked or unresolved"}
         data = json.dumps(result).encode()
         self.send_response(status)
@@ -247,15 +271,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def enroll(rows, backup, library, exchange):
+    require(type(rows) is list)
     entries = {}
     seen = set()
     for row in rows:
+        require(type(row) is dict and "id" in row)
         key = positive(row["id"])
         require(key not in seen)
         seen.add(key)
         # Both finished and uncertain claims survive process restart. Never
         # reconstruct a dispatch from an old manifest or reopen this slot.
-        if os.path.lexists(exchange / f"{key}.claimed"):
+        if any(os.path.lexists(exchange / f"{key}.{suffix}") for suffix in ("claimed", "completed")):
             continue
         entries[key] = Entry(row, backup, library, exchange)
     return entries

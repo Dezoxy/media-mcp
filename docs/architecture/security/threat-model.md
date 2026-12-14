@@ -14,7 +14,9 @@ app can submit both steps without a human click under **Always Allow**. The
 listener trusts the
 dedicated bearer and cannot attest to a human click.
 A private loopback recovery helper alone sees the operator manifest,
-recovery mount, Arr credentials and scoped library paths. Enforce exclusive
+read-only metadata, Arr credentials and scoped library paths. The helper uses
+GET requests only. Keep streaming targets outside its mounts. Restoration
+depends on the original torrent remaining available. Enforce exclusive
 writer access and preserve claims after any failure. A successful Wizarr
 creation returns a one-time link in the owner chat. Protect chat history
 and disable URL logging in the redemption path. Native Wizarr also lists
