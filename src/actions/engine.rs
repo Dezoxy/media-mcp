@@ -55,7 +55,7 @@ impl Record {
             target_id: self.spec.target,
             scope: self.spec.summary(&self.scope)?,
             risk: self.spec.op.risk().into(),
-            impact: self.spec.op.impact().into(),
+            impact: self.spec.impact().into(),
             expires_at: self.expires,
         })
     }
@@ -64,7 +64,7 @@ impl Record {
         let impact = if self.legacy_recovery() {
             "Historical recovery action. Inspect the library entry and Arr record independently."
         } else {
-            self.spec.op.impact()
+            self.spec.impact()
         };
         Ok(json!({
             "plan_id":self.id,"state":self.state,"operation":self.spec.op.name(),
@@ -195,7 +195,7 @@ impl Engine {
             spec.op.name(),
             spec.target,
             spec.param,
-            spec.op.impact(),
+            spec.impact(),
             summary,
             &prepared.evidence,
         ))
@@ -214,6 +214,9 @@ impl Engine {
     pub async fn propose(&self, spec: Spec) -> Result<Value> {
         if !self.allowed(spec.op) {
             return Err("operation disabled");
+        }
+        if super::restricted::is_discovery(spec) {
+            return super::restricted::discover(spec, self).await;
         }
         self.check_readiness(spec.op)?;
         let prepared = timeout(spec.op.preparation_timeout(), spec.prepare(self))

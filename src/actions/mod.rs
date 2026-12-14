@@ -138,10 +138,15 @@ pub(super) async fn serve() -> Result<()> {
         operations: Vec::new(),
         tool_router: Actions::tool_router(),
     };
+    let automatic_links = settings
+        .providers
+        .get("recovery")
+        .and_then(|provider| provider.automatic_links)
+        .unwrap_or(false);
     let mut enabled = Vec::new();
     for (name, operation) in settings.routes()? {
         if let Some(op) = operation {
-            op.register(&mut server)?;
+            op.register(&mut server, automatic_links)?;
             enabled.push(op);
         } else {
             advisory::register(&mut server, name)?;

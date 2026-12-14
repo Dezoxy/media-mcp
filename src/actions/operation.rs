@@ -190,7 +190,7 @@ struct MatchChoice {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
-enum Kind {
+pub(super) enum Kind {
     Movie,
     Episode,
 }
@@ -239,6 +239,18 @@ struct Replacement {
     #[schemars(range(min = 1))]
     release_id: i32,
 }
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AutomaticReplacement {
+    /// Radarr movie ID or Sonarr episode ID.
+    #[schemars(range(min = 1))]
+    target_id: i32,
+    media_type: Kind,
+    /// Positive release ID from candidate discovery. Omit to list candidates.
+    #[schemars(range(min = 1))]
+    release_id: Option<i32>,
+}
+
 impl Op {
     pub fn preparation_timeout(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
@@ -310,11 +322,13 @@ impl Op {
         )
     }
 
-    pub fn register(self, server: &mut Actions) -> Result<()> {
+    pub fn register(self, server: &mut Actions, automatic: bool) -> Result<()> {
         let schema = match self {
             Self::WizCreate => schema_for_input::<Invite>(),
             Self::WizRevoke => schema_for_input::<Target>(),
             Self::Download => schema_for_input::<DownloadChoice>(),
+            Self::Delete if automatic => schema_for_input::<MediaTarget>(),
+            Self::Replace if automatic => schema_for_input::<AutomaticReplacement>(),
             Self::Delete => schema_for_input::<Removal>(),
             Self::Replace => schema_for_input::<Replacement>(),
             Self::PlexRefresh | Self::PlexScan | Self::PlexStop => schema_for_input::<Target>(),
@@ -348,11 +362,16 @@ impl Op {
             | Self::MovieRefresh => schema_for_input::<Target>(),
         }
         .map_err(|_| "invalid action schema")?;
+        let impact = super::restricted::impact(self, automatic);
+        let description = if automatic && self == Self::Replace {
+            "Omit release_id to list metadata candidates for this movie or episode. Supply release_id to plan a replacement."
+        } else {
+            "Plan only."
+        };
         let attr = Tool::new(
             self.name(),
             format!(
-                "Plan only. {} {}",
-                self.impact(),
+                "{description} {impact} {}",
                 match server.approval {
                     super::Approval::Local => "Requires separate local approval and execution.",
                     super::Approval::ChatGpt => "Review in ChatGPT before action_confirm_execute.",
@@ -367,13 +386,13 @@ impl Op {
                 .idempotent(false)
                 .open_world(true),
         );
-        server.operations.push(json!({"name":self.name(),"risk":self.risk(),"impact":self.impact(),"executable":true,"requires_local_approval":server.approval == super::Approval::Local}));
+        server.operations.push(json!({"name":self.name(),"risk":self.risk(),"impact":impact,"executable":true,"requires_local_approval":server.approval == super::Approval::Local}));
         server
             .tool_router
             .add_route(ToolRoute::<Actions>::new_dyn(attr, move |call| {
                 Box::pin(async move {
                     let input = Value::Object(call.arguments.unwrap_or_default());
-                    let result = match self.parse_spec(input) {
+                    let result = match self.parse_spec(input, automatic) {
                         Ok(spec) => {
                             call.service
                                 .apply(move |engine| async move { engine.propose(spec).await })
@@ -387,7 +406,7 @@ impl Op {
         Ok(())
     }
 
-    fn parse_spec(self, value: Value) -> Result<Spec> {
+    fn parse_spec(self, value: Value, automatic: bool) -> Result<Spec> {
         let (id, param) = match self {
             Self::WizCreate => {
                 let i: Invite = serde_json::from_value(value).map_err(|_| "invalid invitation")?;
@@ -410,6 +429,25 @@ impl Op {
                         i64::from(i.candidate_id) * 2
                             + i64::from(matches!(i.media_type, Kind::Episode)),
                     ),
+                )
+            }
+            Self::Delete if automatic => {
+                let i: MediaTarget =
+                    serde_json::from_value(value).map_err(|_| "invalid removal")?;
+                (
+                    i.target_id,
+                    Some(super::restricted::automatic_param(i.media_type, None)?),
+                )
+            }
+            Self::Replace if automatic => {
+                let i: AutomaticReplacement =
+                    serde_json::from_value(value).map_err(|_| "invalid release")?;
+                (
+                    i.target_id,
+                    Some(super::restricted::automatic_param(
+                        i.media_type,
+                        i.release_id,
+                    )?),
                 )
             }
             Self::Delete => {
@@ -516,6 +554,10 @@ impl Op {
 }
 
 impl Spec {
+    pub fn impact(self) -> &'static str {
+        super::restricted::impact(self.op, super::restricted::is_automatic(self))
+    }
+
     pub fn summary(self, scope: &[i64]) -> Result<Value> {
         match (self.op, scope) {
             (Op::WizCreate | Op::WizRevoke, _) => super::wizarr::summary(self, scope),

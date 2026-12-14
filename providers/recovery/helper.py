@@ -242,6 +242,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def dispatch(self, body):
+        action, execute = {
+            "/v2/delete/preview": ("delete", False), "/v2/delete": ("delete", True),
+            "/v2/replace/preview": ("replace", False), "/v2/replace": ("replace", True),
+        }[self.path]
+        entry = self.server.entries[positive(body["id"])]
+        with open("/run/locks/media-stack.lock", "rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return entry.perform(action, body, execute)
+
     def do_POST(self):
         try:
             keys = self.headers.get_all("X-Api-Key") or []
@@ -251,14 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             require(0 < size <= 1024 and len(self.headers.get_all("Content-Length")) == 1)
             body = json.loads(self.rfile.read(size))
             require(type(body) is dict)
-            action, execute = {
-                "/v2/delete/preview": ("delete", False), "/v2/delete": ("delete", True),
-                "/v2/replace/preview": ("replace", False), "/v2/replace": ("replace", True),
-            }[self.path]
-            entry = self.server.entries[positive(body["id"])]
-            with open("/run/locks/media-stack.lock", "rb") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                result = entry.perform(action, body, execute)
+            result = self.dispatch(body)
             status = 200
         except Exception:  # noqa: BLE001 - Fail closed without exposing local paths or provider details.
             status, result = 409, {"error": "operation blocked or unresolved"}

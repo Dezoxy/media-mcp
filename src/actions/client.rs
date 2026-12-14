@@ -21,6 +21,7 @@ pub(super) struct ProviderSettings {
     requester_id: Option<i32>,
     quality_profile_id: Option<i32>,
     root_folder_id: Option<i32>,
+    pub(super) automatic_links: Option<bool>,
 }
 
 // Never log this object, its requests, or upstream errors.
@@ -28,6 +29,7 @@ pub(super) struct Provider {
     pub url: String,
     pub token: String,
     pub invitation_origin: Option<String>,
+    pub automatic_links: bool,
     client: Client,
     service: String,
     requester: Option<i64>,
@@ -75,6 +77,9 @@ impl Provider {
             }
             _ => return Err("positive profile and root IDs are required only for add operations"),
         };
+        if service != "recovery" && config.automatic_links.is_some() {
+            return Err("automatic links apply only to recovery");
+        }
         crate::config::validate_origin(&config.url)?;
         let invitation_origin = match (
             service == "wizarr" && allowed.contains(&Op::WizCreate),
@@ -109,6 +114,7 @@ impl Provider {
             url: config.url.trim_end_matches('/').to_owned(),
             token,
             invitation_origin,
+            automatic_links: config.automatic_links.unwrap_or(false),
             client,
             defaults,
             service: service.to_owned(),

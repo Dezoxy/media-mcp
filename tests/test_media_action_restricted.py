@@ -71,6 +71,19 @@ class MediaActionRestricted(ActionServer):
         self.link_verified = True
         self.metadata_verified = True
         self.remove_record = False
+        self.recovery_candidates = {
+            "candidates": [
+                {"release_id": 8, "label": "Synthetic 1080p", "path": PRIVATE},
+                {"release_id": 9, "label": PRIVATE},
+                {"release_id": 10, "label": f"Hash:{REVISION}"},
+                {"release_id": 11, "label": PROVIDER_KEYS["recovery"]},
+                {"release_id": 8, "label": "Duplicate"},
+                {"release_id": -1, "label": "Invalid ID"},
+                {"release_id": 2147483648, "label": "Out of range"},
+                *({"release_id": i, "label": f"Candidate {i}"} for i in range(20, 32)),
+            ],
+            "availability_verified": False,
+        }
         self.recovery_preview = {}
         self.recovery_receipt = {}
         self.override = {}
@@ -124,12 +137,17 @@ class MediaActionRestricted(ActionServer):
         data = request.json()
         path = request.path
         if service == "recovery":
+            if path == "/v3/candidates" and data == {"media_type": "movie", "id": 111}:
+                return ProviderResponse(200, self.recovery_candidates)
             for route, expected in (
                 ("/v2/delete", {"id": 42}),
                 ("/v2/replace", {"id": 42, "release_id": 8}),
+                ("/v3/delete", {"media_type": "episode", "id": 111}),
+                ("/v3/replace", {"media_type": "movie", "id": 111, "release_id": 8}),
             ):
                 evidence = {
-                    "id": 42, "arr_id": 111, "file_id": 222, "media_type": "movie",
+                    "id": expected["id"], "arr_id": 111, "file_id": 222,
+                    "media_type": expected.get("media_type", "movie"),
                     "size": 3333, "link_verified": self.link_verified,
                     "metadata_verified": self.metadata_verified,
                     "replacement_link_verified": "release_id" in expected,
@@ -466,6 +484,85 @@ class MediaActionRestricted(ActionServer):
             ("POST", "/v2/replace/preview", {"id": 42, "release_id": 8}),
         ] * 2)
         self.assert_journal_private()
+
+    def automatic_config(self):
+        return self.actions_config({
+            **self.settings,
+            "recovery": {**self.settings["recovery"], "automatic_links": True},
+        })
+
+    def test_automatic_recovery_discovers_sanitized_candidates_without_a_plan(self):
+        self.start(self.automatic_config())
+        args = {"target_id": 111, "media_type": "movie"}
+        result = self.report(REPLACE, args)
+        self.assertEqual(result, {
+            "candidates": [
+                {"release_id": 8, "label": "Synthetic 1080p"},
+                *({"release_id": i, "label": f"Candidate {i}"} for i in range(20, 29)),
+            ],
+            "availability_verified": False,
+        })
+        with sqlite3.connect(self.journal) as journal:
+            self.assertEqual(journal.execute("SELECT COUNT(*) FROM plans").fetchone(), (0,))
+        self.report(REPLACE, {**args, "release_id": 0}, denied=True)
+        self.report(REPLACE, {**args, "media_type": "series"}, denied=True)
+        self.report(REPLACE, REPLACE_SELECTION, denied=True)
+        self.report(DELETE, DELETE_SELECTION, denied=True)
+        self.assert_requests("recovery", [("POST", "/v3/candidates", {"media_type": "movie", "id": 111})])
+
+    def test_automatic_reviews_bind_mode_kind_target_and_release(self):
+        self.start(self.automatic_config())
+        commands = []
+        for operation, media_type, release, route in (
+            (DELETE, "episode", {}, "/v3/delete"),
+            (REPLACE, "movie", {"release_id": 8}, "/v3/replace"),
+        ):
+            with self.subTest(operation=operation):
+                args = {"target_id": 111, "media_type": media_type, **release}
+                expected = {"id": 111, "media_type": media_type, **release}
+                plan = self.plan(operation, args)
+                scope = plan["review"]["scope"]
+                self.assertEqual(plan["review"]["target_id"], 111)
+                self.assertEqual(scope["arr_id"], 111)
+                self.assertTrue(scope["automatic_links"])
+                self.assertTrue(scope["arr_metadata_verified"])
+                self.assertEqual(scope["replacement_candidate_verified"], bool(release))
+                self.assertNotIn("metadata_verified", scope)
+                self.assertNotIn("replacement_link_verified", scope)
+                self.assertEqual(scope["media_type"], media_type)
+                self.assertEqual(scope["release_id"], release.get("release_id"))
+                commands.append(("POST", f"{route}/preview", expected))
+                for changed in (
+                    {"automatic_links": False}, {"media_type": "series"},
+                    {"arr_id": 112}, {"release_id": 9},
+                ):
+                    review = {**plan["review"], "scope": {**scope, **changed}}
+                    self.report(CONFIRM, {**plan, "review": review}, denied=True)
+                self.assert_requests("recovery", commands)
+                self.assertEqual(self.report(CONFIRM, plan)["state"], "verified")
+                self.report(CONFIRM, plan, denied=True)
+                commands.extend([
+                    ("POST", f"{route}/preview", expected),
+                    ("POST", route, {**expected, "revision": REVISION}),
+                ])
+                self.assert_requests("recovery", commands)
+        args = {"target_id": 111, "media_type": "movie", "release_id": 8}
+        plan = self.plan(REPLACE, args)
+        self.recovery_preview["arr_id"] = 112
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "stale")
+        self.assert_requests("recovery", commands + [
+            ("POST", "/v3/replace/preview", {"id": 111, "media_type": "movie", "release_id": 8}),
+        ] * 2)
+        self.assert_journal_private()
+
+    def test_enrolled_plan_cannot_dispatch_after_switching_recovery_modes(self):
+        self.start(self.actions_config())
+        plan = self.plan(REPLACE, REPLACE_SELECTION)
+        self.start(self.automatic_config())
+        self.report(CONFIRM, plan, denied=True)
+        self.assert_requests("recovery", [
+            ("POST", "/v2/replace/preview", {"id": 42, "release_id": 8}),
+        ])
 
     def test_missing_link_or_saved_metadata_fails_closed(self):
         self.start(self.actions_config())

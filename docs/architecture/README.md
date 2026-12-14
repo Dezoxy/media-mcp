@@ -49,3 +49,4 @@ implemented action coverage and remaining deployment work see the
 - [0030. Use the native Wizarr invitation API](decisions/0030-native-wizarr.md)
 - [0031. Use native Bazarr for subtitle writes and translation](decisions/0031-native-subtitles.md)
 - [0032. Preserve streaming links and metadata](decisions/0032-preserve-streaming-links.md)
+- [0033. Prepare one streaming link on demand](decisions/0033-prepare-one-streaming-link-on-demand.md)
