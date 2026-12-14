@@ -93,6 +93,31 @@ Choose read-only credentials wherever the upstream supports them. Some
 services issue API keys with write privileges. The diagnostic server limits its
 own requests to fixed GET endpoints regardless of the key's privileges.
 
+### Grafana Cloud metrics
+
+The `prometheus` integration can read the Grafana Cloud metrics produced by
+the Mac mini homelab. Set its metrics endpoint and instance ID in TOML. Use
+the origin of the query endpoint from the Cloud Portal and a stack-scoped
+access policy token with only `metrics:read`.
+
+```toml
+[integrations.prometheus]
+enabled = true
+url = "https://prometheus-prod-example.grafana.net"
+cloud_tenant = "123456"
+token_file = "/run/secrets/grafana-cloud-metrics-reader"
+expected_targets = 22
+```
+
+`expected_targets` is the number of scrape targets in the collector's
+inventory, including targets that may be temporarily offline. The server
+sends Basic authentication to the fixed query route on the configured
+Grafana Cloud HTTPS origin. It uses no redirects or proxy and sends no
+media content. This mode requires direct network access to the metrics
+endpoint. A working API credential and fresh host telemetry are reported
+separately. Local monitoring remains available through the normal
+Prometheus integration settings.
+
 ## Streamable HTTP for a trusted portal
 
 Use the same integration settings as above and supply a separate secret in
@@ -305,8 +330,8 @@ A partial report retains the available signals.
 |---|---|
 | `grafana_overview` | Check Grafana health and visible data sources, dashboards (first 100) and rule groups. |
 | `grafana_alerts` | Count visible rules by state and evaluation health. |
-| `prometheus_alerts` | Count local firing and pending alerts, the firing Watchdog subset, and critical and warning severities across both states. Use Grafana Cloud for Cloud-managed rules, silences and notification delivery. |
-| `prometheus_targets` | Count active scrape targets by health. |
+| `prometheus_alerts` | Count firing and pending instances and critical and warning severities from the configured backend. Local mode includes the firing Watchdog subset. Cloud mode uses Grafana-managed alert-state metrics. |
+| `prometheus_targets` | Count scrape targets by health. Cloud mode reports missing or stale target samples as unknown. |
 | `prometheus_media_health` | Estimate Flodni read timeouts and confirmed playback stalls over 30 minutes. Include current oldest read age, cache bytes and quota. |
 | `loki_media_summary` | Count log lines and lines matching error, timeout, fatal or panic, case-insensitively. |
 | `alertmanager_status` | Count alerts by state and severity. `active_watchdogs` counts the subset of active alerts named Watchdog. Severity counts include suppressed alerts. |
@@ -326,6 +351,14 @@ and errors (`unavailable`). Missing samples can reflect collection gaps.
 Prometheus estimates counter increases over the window, so they can be
 fractional. Signals cover the monitored services across all instances.
 They cannot attribute a timeout to a specific movie or viewer.
+
+Grafana Cloud queries use the homelab's `instance="pilot"` metric labels and
+`macmini_pilot="true"` for Grafana-managed alerts. The alert counts use
+Grafana's `alertstate` label, which includes recovering, evaluation-error and
+no-data instances under firing. The Cloud response includes
+`host_metrics_fresh` and sets `firing_watchdogs` to null. When host metrics
+are stale and the alert vector is empty, the tool reports `no_data`.
+Notification delivery and silences remain visible in Grafana Cloud.
 
 ### Request limits
 

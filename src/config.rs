@@ -18,6 +18,12 @@ pub struct Endpoint {
     pub name: String,
     pub url: String,
     pub token: Option<String>,
+    pub cloud_prometheus: Option<CloudPrometheus>,
+}
+
+pub struct CloudPrometheus {
+    pub tenant: String,
+    pub expected_targets: u64,
 }
 
 #[derive(Default, Deserialize)]
@@ -35,6 +41,8 @@ struct Integration {
     url: Option<String>,
     token_file: Option<PathBuf>,
     api_key_file: Option<PathBuf>,
+    cloud_tenant: Option<String>,
+    expected_targets: Option<u64>,
 }
 
 pub fn load() -> Result<Vec<Endpoint>, &'static str> {
@@ -65,7 +73,7 @@ fn load_with(
         let env_token_file = get(&format!("{prefix}_TOKEN_FILE"))?;
         let environment_present =
             env_url.is_some() || env_token.is_some() || env_token_file.is_some();
-        let (url, token) = match settings.integrations.remove(name) {
+        let (url, token, cloud_prometheus) = match settings.integrations.remove(name) {
             Some(entry) => {
                 if environment_present {
                     return Err("integration is configured in both TOML and the environment");
@@ -73,6 +81,7 @@ fn load_with(
                 if entry.token_file.is_some() && entry.api_key_file.is_some() {
                     return Err("configure only one integration credential file");
                 }
+                let cloud_prometheus = cloud_settings(name, &entry)?;
                 if !entry.enabled {
                     continue;
                 }
@@ -86,7 +95,7 @@ fn load_with(
                         read_token(&parent.join(path))
                     })
                     .transpose()?;
-                (entry.url, token)
+                (entry.url, token, cloud_prometheus)
             }
             None if environment_present => {
                 let token = match (env_token, env_token_file) {
@@ -96,14 +105,18 @@ fn load_with(
                     (token, None) => token,
                     (None, Some(path)) => Some(read_token(Path::new(&path))?),
                 };
-                (env_url, token)
+                (env_url, token, None)
             }
             None => continue,
         };
         let url = url.ok_or("enabled integration needs a URL")?;
         validate_origin(&url)?;
         match &token {
-            Some(_) if !needs_token(name) && !crate::probe::optional_key(name) => {
+            Some(_)
+                if cloud_prometheus.is_none()
+                    && !needs_token(name)
+                    && !crate::probe::optional_key(name) =>
+            {
                 return Err("unexpected credential for public check");
             }
             Some(value) => validate_token(value)?,
@@ -114,6 +127,7 @@ fn load_with(
             name: name.to_owned(),
             url,
             token,
+            cloud_prometheus,
         });
     }
     if !settings.integrations.is_empty() {
@@ -123,6 +137,41 @@ fn load_with(
         return Err("enable at least one Media MCP integration");
     }
     Ok(endpoints)
+}
+
+fn cloud_settings(
+    name: &str,
+    entry: &Integration,
+) -> Result<Option<CloudPrometheus>, &'static str> {
+    let invalid = "invalid Grafana Cloud Prometheus configuration";
+    let tenant = match (&entry.cloud_tenant, entry.expected_targets) {
+        (None, None) => return Ok(None),
+        (Some(tenant), Some(_)) if name == "prometheus" => tenant,
+        _ => return Err(invalid),
+    };
+    let expected_targets = entry
+        .expected_targets
+        .filter(|n| (1..=1000).contains(n))
+        .ok_or(invalid)?;
+    let url = entry.url.as_deref().ok_or(invalid)?;
+    validate_origin(url).map_err(|_| invalid)?;
+    let origin = Url::parse(url).map_err(|_| invalid)?;
+    if tenant.is_empty()
+        || tenant.len() > 20
+        || !tenant.bytes().all(|b| b.is_ascii_digit())
+        || entry.token_file.is_none()
+        || origin.scheme() != "https"
+        || origin.port().is_some()
+        || !origin
+            .host_str()
+            .is_some_and(|host| host.starts_with("prometheus-") && host.ends_with(".grafana.net"))
+    {
+        return Err(invalid);
+    }
+    Ok(Some(CloudPrometheus {
+        tenant: tenant.clone(),
+        expected_targets,
+    }))
 }
 
 pub(crate) fn read_regular(
@@ -272,6 +321,66 @@ mod tests {
         ] {
             fs::write(&config_path, text).unwrap();
             assert!(from_env(&[("MEDIA_MCP_CONFIG", config_path.to_str().unwrap())]).is_err());
+        }
+    }
+
+    #[test]
+    fn cloud_prometheus_needs_a_grafana_https_origin_and_file_token() {
+        let dir = Temp::new();
+        let config_path = dir.0.join("media.toml");
+        fs::write(dir.0.join("metrics.token"), "synthetic-token\n").unwrap();
+        let config = |name, url, tenant, targets, credential: &str| {
+            format!(
+                "[integrations.{name}]\nenabled = true\nurl = '{url}'\ncloud_tenant = '{tenant}'\nexpected_targets = {targets}\n{credential} = 'metrics.token'\n"
+            )
+        };
+        let load = |content| {
+            fs::write(&config_path, content).unwrap();
+            from_env(&[("MEDIA_MCP_CONFIG", config_path.to_str().unwrap())])
+        };
+        let good_host = "https://prometheus-prod-example.grafana.net";
+        let endpoints = load(config("prometheus", good_host, "1234", 22, "token_file")).unwrap();
+        assert_eq!(endpoints[0].token.as_deref(), Some("synthetic-token"));
+        let cloud = endpoints[0].cloud_prometheus.as_ref().unwrap();
+        assert_eq!(cloud.tenant, "1234");
+        assert_eq!(cloud.expected_targets, 22);
+        for bad in [
+            config(
+                "prometheus",
+                "http://prometheus-prod-example.grafana.net",
+                "1234",
+                22,
+                "token_file",
+            ),
+            config(
+                "prometheus",
+                "https://prometheus-prod-example.grafana.net:8080",
+                "1234",
+                22,
+                "token_file",
+            ),
+            config(
+                "prometheus",
+                "https://prometheus-prod-example.grafana.net/api/prom",
+                "1234",
+                22,
+                "token_file",
+            ),
+            config(
+                "prometheus",
+                "https://prometheus-test.grafana.net.example.test",
+                "1234",
+                22,
+                "token_file",
+            ),
+            config("prometheus", good_host, "1234:other", 22, "token_file"),
+            config("prometheus", good_host, "1234", 0, "token_file"),
+            config("prometheus", good_host, "1234", 22, "api_key_file"),
+            config("loki", good_host, "1234", 22, "token_file"),
+            config("prometheus", good_host, "1234", 22, "token_file")
+                .replace("expected_targets = 22\n", ""),
+        ] {
+            assert!(load(bad).is_err());
         }
     }
 

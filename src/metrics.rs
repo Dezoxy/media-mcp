@@ -1,5 +1,5 @@
 //! Fixed queries only. Never return metric labels, log messages or raw query errors.
-use crate::probe::Registry;
+use crate::probe::{CLOUD_PROMETHEUS_QUERY, Registry};
 use serde_json::Value;
 
 pub type Sample = Result<Option<f64>, &'static str>;
@@ -13,6 +13,9 @@ pub enum Source {
 
 pub async fn sample(registry: &Registry, source: Source, query: &str) -> Sample {
     let (name, path) = match source {
+        Source::Prometheus if registry.cloud_prometheus().is_some() => {
+            ("prometheus", CLOUD_PROMETHEUS_QUERY)
+        }
         Source::Prometheus => ("prometheus", "/api/v1/query"),
         Source::Loki => ("loki", "/loki/api/v1/query"),
     };
@@ -20,16 +23,24 @@ pub async fn sample(registry: &Registry, source: Source, query: &str) -> Sample 
     extract(&response)
 }
 
-fn extract(response: &Value) -> Sample {
+pub fn vector(response: &Value) -> Result<&[Value], &'static str> {
     let data = &response["data"];
     if response["status"] != "success" || data["resultType"] != "vector" {
         return Err(INVALID);
     }
-    let row = match data["result"].as_array().ok_or(INVALID)?.as_slice() {
+    data["result"].as_array().map(Vec::as_slice).ok_or(INVALID)
+}
+
+pub fn extract(response: &Value) -> Sample {
+    let row = match vector(response)? {
         [] => return Ok(None),
         [row] => row,
         _ => return Err(INVALID),
     };
+    number(row).map(Some)
+}
+
+pub fn number(row: &Value) -> Result<f64, &'static str> {
     let [timestamp, value] = row["value"].as_array().ok_or(INVALID)?.as_slice() else {
         return Err(INVALID);
     };
@@ -41,18 +52,18 @@ fn extract(response: &Value) -> Sample {
     if !timestamp.is_number() || !value.is_finite() || value < 0.0 {
         return Err(INVALID);
     }
-    Ok(Some(value))
+    Ok(value)
+}
+
+pub fn unsigned(value: f64) -> Result<u64, &'static str> {
+    if value.fract() != 0.0 || !(0.0..9_007_199_254_740_992.0).contains(&value) {
+        return Err(INVALID);
+    }
+    Ok(value as u64)
 }
 
 pub fn count(sample: Sample) -> Result<Option<u64>, &'static str> {
-    sample?
-        .map(|n| {
-            if n.fract() != 0.0 || !(0.0..9_007_199_254_740_992.0).contains(&n) {
-                return Err(INVALID);
-            }
-            Ok(n as u64)
-        })
-        .transpose()
+    sample?.map(unsigned).transpose()
 }
 
 #[cfg(test)]

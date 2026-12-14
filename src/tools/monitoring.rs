@@ -44,33 +44,21 @@ impl Media {
     }
 
     #[tool(
-        description = "Count active Prometheus scrape targets by health. A successful scrape does not establish application health.",
+        description = "Count Prometheus scrape targets by health. In Grafana Cloud mode, missing or stale target samples count as unknown. Scrape health measures collector access.",
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn prometheus_targets(&self) -> CallToolResult {
-        self.run(async {
-            let response = self
-                .registry
-                .read("prometheus", "/api/v1/targets", &[("state", "active")])
-                .await?;
-            alerts::targets(&response)
-        })
-        .await
+        self.run(monitoring::prometheus_targets(&self.registry))
+            .await
     }
 
     #[tool(
-        description = "Count local Prometheus alert instances by state and severity. Firing watchdogs are a subset of firing alerts. Counts cover local rule evaluation. Use Grafana Cloud for Cloud rules, notification delivery and silences.",
+        description = "Count alert instances by state and severity on the configured Prometheus backend. Local mode includes the firing Watchdog subset. Cloud mode uses Grafana Cloud alert-state metrics.",
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn prometheus_alerts(&self) -> CallToolResult {
-        self.run(async {
-            let response = self
-                .registry
-                .read("prometheus", "/api/v1/alerts", &[])
-                .await?;
-            alerts::prometheus(&response)
-        })
-        .await
+        self.run(monitoring::prometheus_alerts(&self.registry))
+            .await
     }
 
     #[tool(
