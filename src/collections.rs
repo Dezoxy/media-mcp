@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 const AGE: &str =
     r#"min(time() - container_last_seen{container_label_com_docker_compose_service="kometa"})"#;
+const CLOUD_AGE: &str = r#"min(time() - container_last_seen{job="cadvisor",instance="pilot",container_label_com_docker_compose_service="kometa"})"#;
 const START: &str = r#"sum(count_over_time({compose_service="kometa"} |~ "Starting ([0-9]{1,2}:[0-9]{2} )?Run" [24h]))"#;
 const FINISH: &str = r#"sum(count_over_time({compose_service="kometa"} |~ "Finished ([0-9]{1,2}:[0-9]{2} )?Run" [24h]))"#;
 
@@ -58,8 +59,13 @@ fn status<T>(reading: &Result<Option<T>, &'static str>) -> &'static str {
 }
 
 pub async fn kometa(registry: &Registry) -> Result<Value, &'static str> {
+    let age = if registry.cloud_prometheus().is_some() {
+        CLOUD_AGE
+    } else {
+        AGE
+    };
     let (age, starts, finishes, collections) = tokio::join!(
-        sample(registry, Source::Prometheus, AGE),
+        sample(registry, Source::Prometheus, age),
         sample(registry, Source::Loki, START),
         sample(registry, Source::Loki, FINISH),
         collection_count(registry),

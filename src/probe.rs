@@ -6,6 +6,7 @@ use tokio::{sync::Semaphore, task::JoinSet, time::timeout};
 
 // Request summaries without alert instances or rule expressions.
 pub const GRAFANA_RULES: &str = "/api/prometheus/grafana/api/v1/rules?limit_alerts=0&compact=true";
+pub const CLOUD_PROMETHEUS_QUERY: &str = "/api/prom/api/v1/query";
 
 pub const SERVICES: &[&str] = &[
     "flodni",
@@ -106,7 +107,8 @@ impl<'a> Check<'a> {
         let e = self.endpoint;
         // The integration chooses the route. User-supplied values are encoded
         // separately and never used to resolve an origin or relative URL.
-        if !path.starts_with('/') {
+        let cloud = e.cloud_prometheus.as_ref();
+        if !path.starts_with('/') || (cloud.is_some() && path != CLOUD_PROMETHEUS_QUERY) {
             return Err("invalid_route");
         }
         let mut url = reqwest::Url::parse(&format!("{}{path}", e.url.trim_end_matches('/')))
@@ -122,7 +124,10 @@ impl<'a> Check<'a> {
             }
             _ => credential(&e.name),
         };
-        if let Some(key) = header {
+        if let Some(cloud) = cloud {
+            let token = e.token.as_deref().ok_or("invalid_credential")?;
+            request = request.basic_auth(&cloud.tenant, Some(token));
+        } else if let Some(key) = header {
             let token = e.token.as_deref().ok_or("invalid_credential")?;
             let mut value = if key == "Authorization" {
                 HeaderValue::from_str(&format!("Bearer {token}"))
@@ -146,7 +151,7 @@ impl<'a> Check<'a> {
             // A stale nCore List feed returns its normal summary with 503.
             503 if e.name == "ncore-list" && path == "/health" => self.degraded = true,
             401 => {
-                if header.is_some() && self.authenticated.is_none() {
+                if (header.is_some() || cloud.is_some()) && self.authenticated.is_none() {
                     self.authenticated = Some(false)
                 }
                 return Err("unauthorized");
@@ -192,6 +197,19 @@ impl<'a> Check<'a> {
     }
 
     async fn inspect(&mut self, diagnostics: bool) -> Result<Option<String>> {
+        if self.endpoint.cloud_prometheus.is_some() {
+            let data = self
+                .fetch(CLOUD_PROMETHEUS_QUERY, &[("query", "vector(1)")])
+                .await?;
+            if crate::metrics::extract(&data)? != Some(1.0) {
+                return Err(INVALID);
+            }
+            self.authenticated = Some(true);
+            if diagnostics {
+                self.details["backend"] = json!("grafana_cloud");
+            }
+            return Ok(None);
+        }
         let name = self.endpoint.name.as_str();
         let data = self.get(path(name)).await?;
         if self.degraded {
@@ -361,6 +379,12 @@ impl Registry {
         self.endpoints.iter().any(|e| e.name == name)
     }
 
+    pub fn cloud_prometheus(&self) -> Option<&crate::config::CloudPrometheus> {
+        self.endpoints
+            .iter()
+            .find_map(|e| e.cloud_prometheus.as_ref())
+    }
+
     pub async fn grafana_overview(&self) -> Result<Value> {
         let endpoint = self
             .endpoints
@@ -411,6 +435,10 @@ impl Registry {
                 if capabilities {
                     row["credential_header"] = json!(credential(name));
                     row["check"] = json!(path(name));
+                    if name == "prometheus" && self.cloud_prometheus().is_some() {
+                        row["credential_header"] = json!("Authorization");
+                        row["check"] = json!(CLOUD_PROMETHEUS_QUERY);
+                    }
                     if optional_key(name) {
                         row["optional_tool_header"] = json!("X-Api-Key");
                     }
@@ -438,5 +466,65 @@ impl Registry {
             services[index] = row;
         }
         Ok(json!({"services":services}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        Router,
+        http::{HeaderMap, Uri},
+        routing::get,
+    };
+
+    #[tokio::test]
+    async fn cloud_prometheus_sends_basic_auth_only_to_the_query_route() {
+        // The socket stands in for Grafana after TLS has terminated. The TOML
+        // configuration tests independently enforce the HTTPS origin.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let upstream = Router::new().route(
+            CLOUD_PROMETHEUS_QUERY,
+            get(|headers: HeaderMap, uri: Uri| async move {
+                assert_eq!(
+                    headers["authorization"],
+                    "Basic MTIzNDpzeW50aGV0aWMtdG9rZW4="
+                );
+                match uri.query() {
+                    Some("query=vector%281%29") => r#"{"status":"success","data":{"resultType":"vector","result":[{"value":[1,"1"]}]}}"#,
+                    Some(query) if query.starts_with("query=count_values") => r#"{"status":"success","data":{"resultType":"vector","result":[{"metric":{"health":"1"},"value":[1,"21"]}]}}"#,
+                    _ => panic!("unexpected diagnostic query"),
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+        let registry = Registry::new(vec![Endpoint {
+            name: "prometheus".to_owned(),
+            url: format!("http://127.0.0.1:{port}"),
+            token: Some("synthetic-token".to_owned()),
+            cloud_prometheus: Some(crate::config::CloudPrometheus {
+                tenant: "1234".to_owned(),
+                expected_targets: 22,
+            }),
+        }])
+        .unwrap();
+        assert_eq!(
+            registry
+                .read("prometheus", "/api/v1/status/buildinfo", &[])
+                .await,
+            Err("invalid_route")
+        );
+        let status = registry.report(View::Diagnostics).await.unwrap();
+        assert_eq!(
+            status["services"][0],
+            json!({"status":"ok","name":"prometheus","reachable":true,"authenticated":true,
+                   "version":null,"details":{"backend":"grafana_cloud"}})
+        );
+        assert_eq!(
+            crate::monitoring::prometheus_targets(&registry).await,
+            Ok(json!({"total":22,"up":21,"down":0,"unknown":1}))
+        );
+        server.abort();
     }
 }

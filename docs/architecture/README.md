@@ -50,3 +50,4 @@ implemented action coverage and remaining deployment work see the
 - [0031. Use native Bazarr for subtitle writes and translation](decisions/0031-native-subtitles.md)
 - [0032. Preserve streaming links and metadata](decisions/0032-preserve-streaming-links.md)
 - [0033. Prepare one streaming link on demand](decisions/0033-prepare-one-streaming-link-on-demand.md)
+- [0034. Read Grafana Cloud metrics with a scoped credential](decisions/0034-read-grafana-cloud-metrics.md)
