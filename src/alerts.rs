@@ -63,6 +63,44 @@ pub fn targets(response: &Value) -> Result<Value> {
     Ok(json!({"total": targets.len(), "up": up, "down": down, "unknown": unknown}))
 }
 
+pub fn prometheus(response: &Value) -> Result<Value> {
+    let alerts = successful_data(response)?["alerts"]
+        .as_array()
+        .ok_or(INVALID)?;
+    let mut firing = 0;
+    let mut pending = 0;
+    let mut firing_watchdogs = 0;
+    let mut critical = 0;
+    let mut warning = 0;
+    for alert in alerts {
+        let labels = alert["labels"].as_object().ok_or(INVALID)?;
+        let name = labels
+            .get("alertname")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or(INVALID)?;
+        match alert["state"].as_str() {
+            Some("firing") => {
+                firing += 1;
+                firing_watchdogs += usize::from(name == "Watchdog");
+            }
+            Some("pending") => pending += 1,
+            _ => return Err(INVALID),
+        }
+        if let Some(severity) = labels.get("severity") {
+            match severity.as_str().ok_or(INVALID)? {
+                "critical" => critical += 1,
+                "warning" => warning += 1,
+                _ => (),
+            }
+        }
+    }
+    Ok(json!({
+        "total": alerts.len(), "firing": firing, "pending": pending,
+        "firing_watchdogs": firing_watchdogs, "critical": critical, "warning": warning,
+    }))
+}
+
 pub fn alertmanager(response: &Value) -> Result<Value> {
     let alerts = response.as_array().ok_or(INVALID)?;
     let mut active = 0;
@@ -152,6 +190,35 @@ mod tests {
         assert_eq!(
             targets(&response),
             Ok(json!({"total":4,"up":1,"down":1,"unknown":2}))
+        );
+    }
+
+    #[test]
+    fn prometheus_distinguishes_empty_alerts_from_invalid_responses() {
+        let response = |alerts: Value| json!({"status":"success","data":{"alerts":alerts}});
+        assert_eq!(
+            prometheus(&response(json!([]))),
+            Ok(json!({
+                "total":0, "firing":0, "pending":0, "firing_watchdogs":0,
+                "critical":0, "warning":0,
+            }))
+        );
+        let valid = json!({"state":"firing","labels":{"alertname":"Other"}});
+        for malformed in [
+            json!(null),
+            json!({"state":"pending","labels":{}}),
+            json!({"state":"unknown","labels":{"alertname":"Other"}}),
+            json!({"state":"pending","labels":{"alertname":"Other","severity":7}}),
+        ] {
+            assert_eq!(
+                prometheus(&response(json!([valid, malformed]))),
+                Err(INVALID)
+            );
+        }
+        assert_eq!(prometheus(&response(json!({}))), Err(INVALID));
+        assert_eq!(
+            prometheus(&json!({"status":"error","data":{"alerts":[]}})),
+            Err(INVALID)
         );
     }
 

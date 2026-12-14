@@ -21,7 +21,7 @@ covers CLI mode.
 | Concern | Evidence |
 |---|---|
 | Transport and tool isolation | [HTTP limits](../tests/test_media_action_boundary.py) and [listener tests](../tests/test_media_actions.py) check Host, Origin, body bounds, credentials, malformed input and mode separation |
-| Complete policy | [Catalogue tests](../tests/test_media_action_catalogue.py) enable all 27 integrations with synthetic credentials. All 45 diagnostics advertise read-only, non-destructive behavior. The diagnostic process rejects calls to the 22 approvable operations, 13 previews and six lifecycle tools. The test observes zero provider requests |
+| Complete policy | [Catalogue tests](../tests/test_media_action_catalogue.py) enable all 27 integrations with synthetic credentials. All 46 diagnostics advertise read-only, non-destructive behavior. The diagnostic process rejects calls to the 22 approvable operations, 13 previews and six lifecycle tools. The test observes zero provider requests |
 | Approval and recovery | [Process tests](../tests/test_media_action_engine.py) and [SQLite tests](../src/actions/journal/tests.rs) cover approval, races, restart, expiry, quotas, private state, migration and retention |
 | Acquisition | [Arr updates](../tests/test_media_action_arr.py), [searches and adds](../tests/test_media_action_acquire.py) and [Seerr](../tests/test_media_action_seerr.py) check exact scope, requester, queue, readiness and external job evidence |
 | Media side effects | [Subtitles](../tests/test_media_action_subtitles.py), [Flodni](../tests/test_media_action_flodni.py) and [Plex](../tests/test_media_action_plex.py) cover constrained requests, identity drift, lost replies and limits on verification |
