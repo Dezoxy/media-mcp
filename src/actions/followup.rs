@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 fn step(record: &Record) -> &'static str {
     match record.state {
+        State::Pending | State::Approved if record.legacy_recovery() => "reassess",
         State::Pending => "local_review",
         State::Approved => "await_dispatch",
         State::Dispatching => "wait_for_status",
@@ -158,7 +159,7 @@ fn limits(op: Op) -> &'static str {
         }
         Download => "Inspect the new subtitle track independently.",
         Delete | Replace => {
-            "Inspect library metadata and the recovery copy before any further changes."
+            "Inspect the quarantined link, saved metadata and retained Arr record before further changes. Restoring the link depends on torrent availability."
         }
         PlexStop | PlexMatch | PlexScan => {
             "Provider acceptance cannot establish completion. Inspect the item or session independently."
@@ -184,10 +185,15 @@ pub(super) fn describe(record: &Record) -> Result<Value> {
             Op::PlexRefresh | Op::PlexStop | Op::PlexMatch | Op::PlexScan | Op::Warm
         ));
     let diagnostics = if inspect { checks(record)? } else { Vec::new() };
+    let evidence_limit = if record.legacy_recovery() {
+        "Check the historical library entry, saved artifacts and Arr record independently."
+    } else {
+        limits(record.spec.op)
+    };
     Ok(json!({
         "operation":record.spec.op.name(),"state":record.state,"target_id":record.spec.target,
         "scope":scope,"owner_step":step(record),
-        "diagnostic_checks":diagnostics,"evidence_limit":limits(record.spec.op),
+        "diagnostic_checks":diagnostics,"evidence_limit":evidence_limit,
         "executable":false,"repair_confirmed":false,"source":"journal_only",
     }))
 }

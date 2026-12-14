@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import json
+import sqlite3
 import subprocess
 import time
 
@@ -59,7 +60,7 @@ CREATE_BODY = {
 }
 REVOKE_SELECTION = {"target_id": 56}
 REVOKE_PATH = f"{INVITATIONS}/56"
-DELETE_SELECTION = {"target_id": 42, "remove_record": True}
+DELETE_SELECTION = {"target_id": 42}
 REPLACE_SELECTION = {"target_id": 42, "release_id": 8}
 
 
@@ -67,8 +68,11 @@ class MediaActionRestricted(ActionServer):
     def setUp(self):
         super().setUp()
         self.revision = REVISION
-        self.offline_verified = True
+        self.link_verified = True
         self.metadata_verified = True
+        self.remove_record = False
+        self.recovery_preview = {}
+        self.recovery_receipt = {}
         self.override = {}
         self.bazarr_media_path = PRIVATE
         self.bazarr_subtitles = []
@@ -121,22 +125,23 @@ class MediaActionRestricted(ActionServer):
         path = request.path
         if service == "recovery":
             for route, expected in (
-                ("/v1/delete", {"id": 42, "remove_record": True}),
-                ("/v1/replace", {"id": 42, "release_id": 8}),
+                ("/v2/delete", {"id": 42}),
+                ("/v2/replace", {"id": 42, "release_id": 8}),
             ):
                 evidence = {
                     "id": 42, "arr_id": 111, "file_id": 222, "media_type": "movie",
-                    "size": 3333, "offline_verified": self.offline_verified,
+                    "size": 3333, "link_verified": self.link_verified,
                     "metadata_verified": self.metadata_verified,
-                    "remove_record": expected.get("remove_record", False),
+                    "replacement_link_verified": "release_id" in expected,
+                    "remove_record": self.remove_record,
                     "release_id": expected.get("release_id"), "revision": self.revision,
                     "path": PRIVATE,
                 }
                 if path == f"{route}/preview" and data == expected:
-                    return ProviderResponse(200, evidence)
+                    return ProviderResponse(200, {**evidence, **self.recovery_preview})
                 if path == route and data == {**expected, "revision": self.revision}:
                     return self.override.get(route) or ProviderResponse(200, {
-                        **evidence, "status": "completed",
+                        **evidence, "status": "completed", **self.recovery_receipt,
                     })
         return ProviderResponse(404, {"message": PRIVATE})
 
@@ -430,15 +435,16 @@ class MediaActionRestricted(ActionServer):
         self.start(self.actions_config())
         commands = []
         for operation, args, path, body in (
-            (DELETE, DELETE_SELECTION, "/v1/delete", {"id": 42, "remove_record": True}),
-            (REPLACE, REPLACE_SELECTION, "/v1/replace", {"id": 42, "release_id": 8}),
+            (DELETE, DELETE_SELECTION, "/v2/delete", {"id": 42}),
+            (REPLACE, REPLACE_SELECTION, "/v2/replace", {"id": 42, "release_id": 8}),
         ):
             with self.subTest(operation=operation):
                 plan = self.plan(operation, args)
                 self.assertEqual(plan["review"]["scope"], {
                     "media_type": "movie", "arr_id": 111, "file_id": 222, "size_bytes": 3333,
-                    "offline_copy_verified": True, "metadata_verified": True,
-                    "remove_record": body.get("remove_record", False),
+                    "link_verified": True, "metadata_verified": True,
+                    "remove_record": False, "link_restore_requires_torrent": True,
+                    "replacement_link_verified": operation == REPLACE,
                     "release_id": body.get("release_id"),
                 })
                 commands.append(("POST", f"{path}/preview", body))
@@ -457,22 +463,84 @@ class MediaActionRestricted(ActionServer):
         self.assertEqual(self.report(CONFIRM, plan)["state"], "stale")
         self.report(CONFIRM, plan, denied=True)
         self.assert_requests("recovery", commands + [
-            ("POST", "/v1/replace/preview", {"id": 42, "release_id": 8}),
+            ("POST", "/v2/replace/preview", {"id": 42, "release_id": 8}),
         ] * 2)
         self.assert_journal_private()
 
-    def test_missing_offline_copy_or_metadata_fails_closed(self):
+    def test_missing_link_or_saved_metadata_fails_closed(self):
         self.start(self.actions_config())
         delete = self.plan(DELETE, DELETE_SELECTION)
-        self.offline_verified = False
+        self.link_verified = False
         self.assertEqual(self.report(CONFIRM, delete)["state"], "stale")
         self.report(DELETE, DELETE_SELECTION, denied=True)
-        self.offline_verified = True
+        self.link_verified = True
         self.metadata_verified = False
         self.report(REPLACE, REPLACE_SELECTION, denied=True)
         self.assert_requests("recovery", [
-            ("POST", "/v1/delete/preview", {"id": 42, "remove_record": True}),
-        ] * 3 + [("POST", "/v1/replace/preview", {"id": 42, "release_id": 8})])
+            ("POST", "/v2/delete/preview", {"id": 42}),
+        ] * 3 + [("POST", "/v2/replace/preview", {"id": 42, "release_id": 8})])
+
+    def test_record_removal_is_rejected_by_schema_and_helper_evidence(self):
+        self.start(self.actions_config())
+        for flag in (False, True):
+            self.report(DELETE, {**DELETE_SELECTION, "remove_record": flag}, denied=True)
+        self.assert_requests("recovery", [])
+        self.remove_record = True
+        self.report(DELETE, DELETE_SELECTION, denied=True)
+        self.assert_requests("recovery", [("POST", "/v2/delete/preview", {"id": 42})])
+
+    def test_exact_recovery_evidence_requires_a_verified_replacement_link(self):
+        self.start(self.actions_config())
+        replace_body = {"id": 42, "release_id": 8}
+        for value in (None, False):
+            self.recovery_preview["replacement_link_verified"] = value
+            self.report(REPLACE, REPLACE_SELECTION, denied=True)
+        self.recovery_preview["replacement_link_verified"] = True
+        self.report(DELETE, DELETE_SELECTION, denied=True)
+        self.recovery_preview.clear()
+        plan = self.plan(REPLACE, REPLACE_SELECTION)
+        self.recovery_receipt["replacement_link_verified"] = False
+        self.assertEqual(self.report(CONFIRM, plan)["state"], "unknown")
+        self.report(CONFIRM, plan, denied=True)
+        replace_preview = ("POST", "/v2/replace/preview", replace_body)
+        self.assert_requests("recovery", [
+            replace_preview, replace_preview, ("POST", "/v2/delete/preview", {"id": 42}),
+            replace_preview, replace_preview,
+            ("POST", "/v2/replace", {**replace_body, "revision": REVISION}),
+        ])
+
+    def test_legacy_recovery_journal_rows_are_readable_but_cannot_dispatch(self):
+        self.start(self.actions_config())
+        delete = self.plan(DELETE, DELETE_SELECTION)
+        replace = self.plan(REPLACE, REPLACE_SELECTION)
+        with sqlite3.connect(self.journal) as journal:
+            journal.execute(
+                "UPDATE plans SET scope = '[1,111,222,3333]', param = 1 WHERE id = ?",
+                (delete["plan_id"],),
+            )
+            journal.execute(
+                "UPDATE plans SET scope = '[1,111,222,3333]' WHERE id = ?",
+                (replace["plan_id"],),
+            )
+        for plan, remove_record in ((delete, True), (replace, False)):
+            args = {"plan_id": plan["plan_id"]}
+            status = self.report("action_status", args)
+            self.assertEqual(status["state"], "pending")
+            self.assertNotIn("review", status)
+            self.assertEqual(status["scope"]["remove_record"], remove_record)
+            self.assertTrue(status["scope"]["legacy_protocol"])
+            self.assertNotIn("link_verified", status["scope"])
+            follow_up = self.report("action_follow_up", args)
+            self.assertEqual(follow_up["owner_step"], "reassess")
+            self.report(CONFIRM, plan, denied=True)
+            with sqlite3.connect(self.journal) as journal:
+                journal.execute("UPDATE plans SET state = 'unknown' WHERE id = ?", (plan["plan_id"],))
+            self.assertEqual(self.report("action_verify", args)["state"], "unknown")
+            self.assertEqual(self.report("action_follow_up", args)["owner_step"], "reconcile")
+        self.assert_requests("recovery", [
+            ("POST", "/v2/delete/preview", {"id": 42}),
+            ("POST", "/v2/replace/preview", {"id": 42, "release_id": 8}),
+        ])
 
     def test_invalid_invitation_receipt_never_delivers_or_retries(self):
         self.start(self.actions_config())

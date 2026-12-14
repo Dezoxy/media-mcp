@@ -80,9 +80,9 @@ operations! {
     Download, "bazarr_download_subtitles", "bazarr", "L3",
         "Queue one Bazarr download from an approved search. Uses provider quota. Index checks cannot prevent racing overwrites or prove which job saved a track.";
     Delete, "media_delete_item", "recovery", "L3",
-        "Remove one verified library entry. Optionally remove its Radarr record. Requires a full offline copy and metadata. Reconcile indexing separately.";
+        "Quarantine one enrolled library symlink with verified saved metadata. Retain the Arr record. Restoring the link depends on torrent availability. Reconcile indexing separately.";
     Replace, "media_replace_release", "recovery", "L3",
-        "Replace one library entry with a verified release. Requires a full offline copy and metadata. Reconcile indexing separately.";
+        "Exchange one enrolled library symlink for a verified staged Flodni symlink. Retain the original link, saved metadata and Arr record. Restoring the original link depends on torrent availability. Reconcile indexing separately.";
     PlexScan, "plex_scan_library_path", "plex", "L3",
         "Scan the single parent directory of one Plex item. A scan affects siblings and can mark missing items unavailable.";
     PlexMatch, "plex_fix_match", "plex", "L3",
@@ -229,7 +229,6 @@ struct Removal {
     /// Recovery manifest entry ID.
     #[schemars(range(min = 1))]
     target_id: i32,
-    remove_record: bool,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -415,7 +414,7 @@ impl Op {
             }
             Self::Delete => {
                 let i: Removal = serde_json::from_value(value).map_err(|_| "invalid removal")?;
-                (i.target_id, Some(i64::from(i.remove_record)))
+                (i.target_id, None)
             }
             Self::Replace => {
                 let i: Replacement =

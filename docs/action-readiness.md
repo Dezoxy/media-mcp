@@ -25,6 +25,7 @@ covers CLI mode.
 | Approval and recovery | [Process tests](../tests/test_media_action_engine.py) and [SQLite tests](../src/actions/journal/tests.rs) cover approval, races, restart, expiry, quotas, private state, migration and retention |
 | Acquisition | [Arr updates](../tests/test_media_action_arr.py), [searches and adds](../tests/test_media_action_acquire.py) and [Seerr](../tests/test_media_action_seerr.py) check exact scope, requester, queue, readiness and external job evidence |
 | Media side effects | [Subtitles](../tests/test_media_action_subtitles.py), [Flodni](../tests/test_media_action_flodni.py) and [Plex](../tests/test_media_action_plex.py) cover constrained requests, identity drift, lost replies and limits on verification |
+| Library links | [Linux fixture](../scripts/check_media_recovery.py) exercises private link moves, atomic exchanges and restart recovery. [Protocol tests](../tests/test_media_action_restricted.py) check evidence and approvals. Before opting in verify exclusive access, saved metadata and the [v2 enrollment](../providers/recovery/README.md) on disposable targets. |
 | Cross-service evidence | [Search and trace](../tests/test_media_action_handoff.py) carries an approved search into independent diagnostics with a separate token and verifies that job success can leave a file missing |
 | Operator visibility | [Follow-up](../tests/test_media_action_followup.py) and [summary](../tests/test_media_action_summary.py) check the diagnostic ID mapping, fixed aggregate fields and absence of provider traffic |
 

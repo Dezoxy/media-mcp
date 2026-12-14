@@ -94,8 +94,8 @@ and the recovery helper. Do not enable an operation until its requirements are m
 | `bazarr_download_subtitles` | `target_id`, `media_type` of movie or episode, `candidate_id` | Queue one native download after index checks. Overwrites remain possible. Use the ID in `delivery.candidates` within five minutes. |
 | `wizarr_create_invitation` | Wizarr server `target_id` and `library_id` | Request one Plex library, one use and 24 hours to redeem. Saved scope unverified. Access may continue after redemption. |
 | `wizarr_revoke_invitation` | Invitation `target_id` | Check for a pending single-use invitation. Deletion can race redemption and does not revoke a Plex share. |
-| `media_delete_item` | Enrollment `target_id` and explicit boolean `remove_record` | Quarantine one enrolled link. Optional removal of the exact Radarr movie record only. |
-| `media_replace_release` | Enrollment `target_id` and `release_id` | Exchange the enrolled link for the preverified local release. The original link remains recoverable. |
+| `media_delete_item` | Enrollment `target_id` | Move one streaming link to private storage. Retain the Arr record. |
+| `media_replace_release` | Enrollment `target_id` and `release_id` | Exchange two enrolled streaming links. Keep the original link in the staging slot. |
 
 Use `[providers.wizarr]` with the private API origin and key file. For
 creation also set `invitation_origin` to the bare HTTPS public join origin.
@@ -110,7 +110,12 @@ if no selection resolves. See the
 [native API notes](../providers/wizarr/README.md).
 
 Use `[providers.recovery]` with `url = "http://127.0.0.1:8097"` and its own
-`api_key_file`. A verified filesystem change does not establish that Arr
+`api_key_file`. Upgrade both components to the [v2 helper](../providers/recovery/README.md)
+before opting in. Retire pending legacy plans. Remove `remove_record` from
+clients and enroll the original link, saved metadata and any replacement
+link explicitly. A restored link requires an available torrent. No operation
+downloads or protects the video bytes. See [ADR 32](architecture/decisions/0032-preserve-streaming-links.md).
+A verified filesystem change does not establish that Arr
 and Plex have reindexed it. Check those services separately.
 
 ## ChatGPT confirmation

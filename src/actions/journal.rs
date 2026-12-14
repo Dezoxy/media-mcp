@@ -284,6 +284,7 @@ impl Journal {
             let record = get_record(tx, id)?;
             match record.state {
                 State::Pending => {
+                    super::restricted::require_current_plan(record.spec, &record.scope)?;
                     transition(tx, record, State::Approved, None, "locally_approved", now)
                 }
                 State::Expired => Ok(record),
@@ -308,6 +309,7 @@ impl Journal {
         let record = self.transaction(|tx| {
             expire(tx, Some(id), now)?;
             let record = get_record(tx, id)?;
+            super::restricted::require_current_plan(record.spec, &record.scope)?;
             // Compare and consume inside one transaction. A quota failure or
             // concurrent claim must never leave a reusable chat approval.
             let record = match (record.state, review) {

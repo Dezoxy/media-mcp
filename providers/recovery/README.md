@@ -1,9 +1,10 @@
 # Single-entry recovery helper
 
 This separate Linux process handles pre-enrolled streaming library symlinks.
-It never downloads a missing original. The normal backup of a streaming
-library may contain only links. A link, stub or collection of cached ranges
-cannot satisfy the independent full-file check.
+It moves the original link into private storage or exchanges it with
+a different pre-enrolled link. It retains metadata and uses Arr GET
+requests only. It never follows either link or saves video bytes.
+Restoring a link depends on the original torrent remaining available.
 
 ## Deployment prerequisites
 
@@ -12,19 +13,15 @@ network namespace. The helper listens on IPv4 loopback port 8097. Keep this
 process, its secrets and mounts out of the Media MCP container. Keep its
 loopback traffic private. No live instance is installed by this repository.
 
-- Mount a trusted immutable, read-only snapshot at `/snapshot`. Use a
-  separate offline recovery source, isolated from the library's writers.
-  Verify the trusted manifest against the original before enrolling it.
-  Startup hashes every enrolled offline file and metadata document. Only
-  enroll the small set of items that may be changed. File identity checks
-  require the same read-only snapshot to remain mounted until shutdown.
+- Mount the private, immutable metadata directory read-only at `/snapshot`.
+  Preserve it for as long as restoration is needed. Keep the same mount
+  throughout the helper lifetime. Keep the torrent filesystem outside
+  the helper. No original video or staged physical release is needed.
 - Mount the existing library tree at `/library`. The corresponding Arr
   paths start at `/media/`. Grant narrowly scoped write permissions only
   in enrolled parent directories and the helper's private mode-0700
   `/library/.media-recovery` directory. This must be one Linux mount with
   atomic rename support. Disallow directory symlinks and shared hard links.
-  Use ordinary regular files for replacements. Verify their owner, mode,
-  extension, identity and readability by library consumers before staging.
 - Bind the host's existing stack lock at `/run/locks/media-stack.lock`.
   Keep Arr imports, automatic upgrades and other writers quiescent for the
   enrolled paths. The lock only coordinates processes that participate in
@@ -40,9 +37,10 @@ loopback traffic private. No live instance is installed by this repository.
 
 ## Enrollment
 
-Each manifest entry binds the current link, original SHA-256, backed-up
-Arr item and file metadata, and optionally a staged replacement. These
-example digests and sizes are placeholders. The manifest is a JSON array.
+Enroll each title explicitly. Record the original symlink target using
+`readlink` and the size from Arr. Never open or hash the target video.
+Hash the exact saved metadata JSON bytes with SHA-256. Replace example
+sizes and digests before use. The manifest is a JSON array.
 
 ```json
 [
@@ -55,40 +53,48 @@ example digests and sizes are placeholders. The manifest is a JSON array.
     "arr_path": "/media/Example/Example.mkv",
     "link": "/cloud/virtual/movies/Example.mkv",
     "size": 1073741824,
-    "sha256": "<original SHA-256>",
     "metadata_size": 1024,
     "metadata_sha256": "<metadata document SHA-256>",
     "release_id": 27,
-    "release_size": 1073741824,
-    "release_sha256": "<replacement SHA-256>"
+    "release_link": "/cloud/virtual/movies/Example-alternate.mkv"
   }
 ]
 ```
 
-Place the complete media bytes at `/snapshot/9/original`. The file
-`/snapshot/9/metadata.json` must include the complete matching Arr GET
-objects as `item` and `file`, and the original `link` and `sha256`.
-Keep these files private. A movie uses Radarr movie and moviefile records.
-An episode uses Sonarr episode and episodefile records. Shared episode
-files are ineligible. A separately verified replacement must already
-exist at `/library/.media-recovery/9-27.ready`. Omit all three release
-fields for a deletion-only enrollment.
+Store the complete matching Arr GET objects as `item` and `file` and the
+original symlink target as `link` in `/snapshot/9/metadata.json`. Keep this
+private. Use Radarr movie and moviefile records or Sonarr episode and
+episodefile records. Shared episode files are ineligible.
+
+For replacement, place a **symlink** at `/library/.media-recovery/9-27.ready`
+whose target exactly matches `release_link`. Check the title, release and
+availability independently before enrollment. Both targets must be distinct
+absolute paths below `/cloud/virtual/` with the correct video extension.
+For deletion alone omit both release fields and the staging link.
+
+## Upgrade and verification
+
+Disable the two execution selections before migrating from v1. Preserve
+old claims. Restart both components with a fresh enrollment and make new
+plans. The v2 helper rejects the old routes. The server rejects the old
+`remove_record` parameter, including a false value. Do not retry pending
+or uncertain requests.
+
+Run `python3 scripts/check_media_recovery.py` from the repository root
+with Docker to test Linux filesystem behavior using synthetic data.
 
 ## Recovery and reconciliation
 
-The helper persists a claim before moving anything. A deletion moves the
-link to `9.removed`. A replacement atomically exchanges the selected
-`.ready` file with the link, leaving the old link at the staging name.
-These are filesystem changes. Arr and Plex can still display old metadata
-until a separately authorized refresh. Optional movie record removal uses
-only the exact Radarr ID with file deletion and exclusion creation off.
-The helper checks for a subsequent 404. Removing a Sonarr series is never
-an alternative to removing one episode.
+The helper persists `9.claimed` before moving anything. The claim records
+the review revision and metadata reference. Deletion moves the link to
+`9.removed`. Replacement exchanges the links so `9-27.ready` holds the
+original. A separate `9.completed` records success. No provider record is
+removed. Indexing may lag until a separately authorized refresh.
 
-Every claim, even after an uncertain result, blocks further use of that
-entry across restarts. Inspect `9.claimed`, the live entry, the quarantine
-or staging path, the backup and the Arr record independently. A missing
-completion line can indicate a partial operation. Preserve all artifacts.
-Recover manually under the shared lock after stopping competing writers.
-Use a new audited enrollment for a later operation. Never retry a lost
-response or remove the claim automatically.
+A claim blocks reuse across restarts. If completion is missing, inspect
+the live path, saved metadata, Arr state and both private paths before
+acting. Never replay the operation. For manual restoration exclude writers
+and hold the shared lock. Verify the saved link against the metadata,
+then restore into an empty original path or reverse the exchange only
+after confirming both links still match. Preserve the claims and use
+a new enrollment ID for future work.

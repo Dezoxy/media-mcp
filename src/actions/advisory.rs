@@ -16,11 +16,11 @@ struct Advisory {
 const ADVISORIES: &[Advisory] = &[
     Advisory {
         name: "media_replace_release",
-        impact: "Replacing a release can discard existing files. Inspect the candidate, current files and a verified recovery copy first.",
+        impact: "Replacement installs a verified staged Flodni symlink and retains the original link, saved metadata and Arr record. Restoring the original link depends on torrent availability.",
     },
     Advisory {
         name: "media_delete_item",
-        impact: "Deletion can remove media and metadata. Check all consumers and independent recovery copies.",
+        impact: "Quarantine moves the library symlink and retains saved metadata and the Arr record. Restoring the link depends on torrent availability.",
     },
     Advisory {
         name: "bazarr_download_subtitles",

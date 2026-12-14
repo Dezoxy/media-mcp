@@ -17,25 +17,57 @@ fn id(v: &Value) -> Result<i64> {
 fn request(spec: Spec) -> Result<(&'static str, Value)> {
     let key = spec.target;
     match (spec.op, spec.param) {
-        (Op::Delete, Some(flag @ (0 | 1))) => {
-            Ok(("/v1/delete", json!({"id":key,"remove_record":flag==1})))
-        }
+        // Legacy plans stored a record deletion flag here. Only v2 plans
+        // without that argument are eligible.
+        (Op::Delete, None) => Ok(("/v2/delete", json!({"id":key}))),
         (Op::Replace, Some(release)) if release > 0 => {
-            Ok(("/v1/replace", json!({"id":key,"release_id":release})))
+            Ok(("/v2/replace", json!({"id":key,"release_id":release})))
         }
         _ => Err("invalid operation selection"),
     }
 }
 
+const PROTOCOL_VERSION: i64 = 2;
+
+pub(super) fn legacy_scope(spec: Spec, scope: &[i64]) -> bool {
+    matches!(spec.op, Op::Delete | Op::Replace) && matches!(scope, [_, _, _, _])
+}
+
+pub(super) fn require_current_plan(spec: Spec, scope: &[i64]) -> Result<()> {
+    if matches!(spec.op, Op::Delete | Op::Replace) {
+        if !matches!(scope, [_, _, _, _, PROTOCOL_VERSION]) {
+            return Err("recovery plan was created under an obsolete protocol");
+        }
+        request(spec)?;
+    }
+    Ok(())
+}
+
 pub(super) fn summary(spec: Spec, scope: &[i64]) -> Result<Value> {
+    if let [kind @ (1 | 2), item, file, bytes] = scope
+        && *bytes > 0
+    {
+        let (remove_record, release_id) = match (spec.op, spec.param) {
+            (Op::Delete, Some(flag @ (0 | 1))) => (flag == 1, None),
+            (Op::Replace, Some(release)) if release > 0 => (false, Some(release)),
+            _ => return Err("invalid historical recovery scope"),
+        };
+        return Ok(json!({
+            "media_type":if *kind==1{"movie"}else{"episode"},"arr_id":item,"file_id":file,
+            "size_bytes":bytes,"remove_record":remove_record,"release_id":release_id,
+            "legacy_protocol":true
+        }));
+    }
     let (_, input) = request(spec)?;
     match (spec.op, scope) {
-        (Op::Delete | Op::Replace, [kind, item, file, bytes])
+        (Op::Delete | Op::Replace, [kind, item, file, bytes, PROTOCOL_VERSION])
             if matches!(kind, 1 | 2) && *bytes > 0 =>
         {
             Ok(json!({
             "media_type":if *kind==1{"movie"}else{"episode"},"arr_id":item,"file_id":file,"size_bytes":bytes,
-            "offline_copy_verified":true,"metadata_verified":true,"remove_record":input["remove_record"]==true,"release_id":input["release_id"]
+            "link_verified":true,"metadata_verified":true,"remove_record":false,
+            "replacement_link_verified":spec.op == Op::Replace,
+            "link_restore_requires_torrent":true,"release_id":input["release_id"]
             }))
         }
         _ => Err("invalid conditional scope"),
@@ -45,27 +77,30 @@ fn validate(spec: Spec, v: &Value) -> Result<Prepared> {
     let (_, mut input) = request(spec)?;
     let token = "revision";
     input[token] = json!(super::guarded::fingerprint(&v[token])?);
-    let evidence = json!({"input":input});
+    let replacement_link_verified = spec.op == Op::Replace;
+    let evidence = json!({"protocol":PROTOCOL_VERSION,"replacement_link_verified":replacement_link_verified,"input":input});
     let scope = match spec.op {
         Op::Delete | Op::Replace => {
             if v["id"] != spec.target
-                || v["offline_verified"] != true
+                || v["link_verified"] != true
                 || v["metadata_verified"] != true
-                || v["remove_record"] != (input["remove_record"] == true)
+                || v["replacement_link_verified"] != replacement_link_verified
+                || v["remove_record"] != false
                 || v["release_id"] != input["release_id"]
             {
-                return Err("unconfirmed recovery copy");
+                return Err("unconfirmed original link, saved metadata or staged replacement link");
             }
             let kind = match v["media_type"].as_str() {
                 Some("movie") => 1,
-                Some("episode") if v["remove_record"] == false => 2,
-                _ => return Err("unsupported deletion scope"),
+                Some("episode") => 2,
+                _ => return Err("unsupported quarantine scope"),
             };
             vec![
                 kind,
                 id(&v["arr_id"])?,
                 id(&v["file_id"])?,
-                v["size"].as_i64().ok_or("invalid backup size")?,
+                v["size"].as_i64().ok_or("invalid enrolled media size")?,
+                PROTOCOL_VERSION,
             ]
         }
         _ => return Err("unsupported conditional operation"),
@@ -98,8 +133,7 @@ pub(super) async fn dispatch(spec: Spec, engine: &Engine, fresh: Prepared) -> Re
                     .is_ok_and(|p| p.scope == fresh.scope && p.evidence == fresh.evidence) =>
         {
             let note = match spec.op {
-                Op::Replace => "file_replaced_reindex_separately",
-                Op::Delete if spec.param == Some(1) => "link_quarantined_record_removed",
+                Op::Replace => "link_replaced_reindex_separately",
                 Op::Delete => "link_quarantined_reindex_separately",
                 _ => return Err("unsupported conditional write"),
             };
@@ -115,4 +149,27 @@ pub(super) async fn verify(_spec: Spec, _engine: &Engine, _record: &Record) -> R
         State::Unknown,
         "conditional_write_unconfirmed",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_delete_plans_remain_inspectable_and_cannot_be_sent() {
+        for flag in [0, 1] {
+            let spec = Spec {
+                op: Op::Delete,
+                target: 42,
+                param: Some(flag),
+            };
+            let scope = [1, 41, 43, 1024];
+            let historical = summary(spec, &scope).unwrap();
+            assert_eq!(historical["remove_record"], flag == 1);
+            assert_eq!(historical["legacy_protocol"], true);
+            assert!(historical.get("link_verified").is_none());
+            assert!(require_current_plan(spec, &scope).is_err());
+            assert!(request(spec).is_err());
+        }
+    }
 }

@@ -12,6 +12,10 @@ changes require a separate confirmation for each exact plan. Choose
 [ChatGPT confirmation](docs/actions.md#chatgpt-confirmation) on a trusted
 owner connection or keep [local approval](docs/actions.md#plans-and-local-approval)
 as the default. Diagnostic modes have no action tools.
+The optional [recovery helper](providers/recovery/README.md) retains
+links and metadata only. It never saves videos or removes library records.
+Restoring a link depends on the original torrent remaining available.
+
 Read the [actions readiness checklist](docs/action-readiness.md) before
 enabling the owner listener. It starts with an empty operation allowlist.
 The [operation catalogue](docs/actions.md#operation-catalogue) explains

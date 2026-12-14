@@ -48,3 +48,4 @@ implemented action coverage and remaining deployment work see the
 - [0029. Use Lingarr's configured OpenAI model for subtitle translation](decisions/0029-lingarr-openai.md)
 - [0030. Use the native Wizarr invitation API](decisions/0030-native-wizarr.md)
 - [0031. Use native Bazarr for subtitle writes and translation](decisions/0031-native-subtitles.md)
+- [0032. Preserve streaming links and metadata](decisions/0032-preserve-streaming-links.md)
