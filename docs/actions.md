@@ -109,7 +109,14 @@ The API cannot prove the saved library association. The response reports
 if no selection resolves. See the
 [native API notes](../providers/wizarr/README.md).
 
-Use `[providers.recovery]` with `url = "http://127.0.0.1:8097"` and its own
+For automatic mode set `automatic_links = true` under `[providers.recovery]`
+and use the [v3 helper](../providers/recovery/README.md). For both link actions
+pass `media_type` (movie or episode) and the Arr item ID as `target_id`.
+Omit `release_id` on replacement to list alternatives without creating a
+plan. Select one returned ID for a fresh plan. Execution saves link text
+and metadata privately before unlinking or replacing the symlink.
+
+For the default manual mode use `[providers.recovery]` with `url = "http://127.0.0.1:8097"` and its own
 `api_key_file`. Upgrade both components to the [v2 helper](../providers/recovery/README.md)
 before opting in. Retire pending legacy plans. Remove `remove_record` from
 clients and enroll the original link, saved metadata and any replacement

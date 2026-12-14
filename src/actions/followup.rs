@@ -187,6 +187,8 @@ pub(super) fn describe(record: &Record) -> Result<Value> {
     let diagnostics = if inspect { checks(record)? } else { Vec::new() };
     let evidence_limit = if record.legacy_recovery() {
         "Check the historical library entry, saved artifacts and Arr record independently."
+    } else if super::restricted::is_automatic(record.spec) {
+        "Check the library path, saved original link text and metadata, and the retained Arr record. Restoring the link depends on torrent availability."
     } else {
         limits(record.spec.op)
     };

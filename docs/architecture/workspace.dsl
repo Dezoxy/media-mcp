@@ -20,7 +20,7 @@ workspace "Media MCP" "Read-only diagnostics and optional, owner-approved media 
         actionOwner = person "Media owner" "Reviews and authorizes exact provider action plans." "Target"
         actionPortal = softwareSystem "Owner-only action portal" "Restricts remote action tools to the media owner." "External,Target"
         connector = softwareSystem "Local action connector" "Forwards requests to the loopback actions listener." "External,Target"
-        recovery = softwareSystem "Recovery helper" "Checks saved metadata and quarantines or exchanges one streaming link." "External,Target"
+        recovery = softwareSystem "Recovery helper" "Preserves metadata and changes one streaming link in manual or automatic mode." "External,Target"
         readiness = softwareSystem "Local readiness reporter" "Checks playback, storage and maintenance for the owner. Required for gated actions." "External,Target"
         media = softwareSystem "Media MCP" "Provides media tools through a Rust MCP server." {
             actions = container "Actions instance" "Plans and executes provider actions with local approval or opt-in ChatGPT confirmation." "Media MCP Rust binary, loopback HTTP" "Target"
@@ -45,7 +45,9 @@ workspace "Media MCP" "Read-only diagnostics and optional, owner-approved media 
         media.approval -> media.journal "Reads plans and grants approvals" "Local SQLite" "Target"
         media.actions -> media.journal "Stores exact plans and claims each execution once" "Local SQLite" "Target"
         readiness -> media.actions "Supplies fresh readiness evidence" "Private local JSON file" "Target"
-        media.actions -> recovery "Submits one enrolled change" "Loopback HTTP" "Target"
+        media.actions -> recovery "Submits one confirmed link change" "Loopback HTTP" "Target"
+        recovery -> flodni "Checks existing stub metadata in automatic mode" "Read-only HTTP" "Target"
+        recovery -> providers "Checks Arr item, file and import provenance" "Read-only HTTP" "Target"
         media.actions -> flodni "Checks or updates one scoped target" "Allowlisted HTTP" "Target,Flodni action API"
         media.actions -> providers "Submits approved operations" "Allowlisted HTTP" "Target"
     }

@@ -98,3 +98,35 @@ and hold the shared lock. Verify the saved link against the metadata,
 then restore into an empty original path or reverse the exchange only
 after confirming both links still match. Preserve the claims and use
 a new enrollment ID for future work.
+
+## Automatic link preparation (optional v3)
+
+Use all four Python modules from one revision. Launch
+`python3 -B -E -s /opt/recovery/automatic.py` with a read-only code mount.
+Use the same loopback and lock as v2, both Arr credentials and a read-only
+Flodni bearer in `/run/secrets/flodni`. Give the listener UID/GID 65530
+read access to keys and traversal of the library, with no writer groups.
+Mount the library at `/library` and separate durable root-owned 0700 storage
+at `/state`. Never mount the virtual media. Drop all capabilities except
+CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETUID and SETGID. The root parent
+uses a private socket pair. Only its unprivileged child listens for HTTP.
+
+Disable both actions and retire outstanding plans before switching modes.
+Set `automatic_links = true` only with this helper. Test with
+`sh scripts/check_automatic.sh` first. Confirm no privileged writers can
+modify the tree. Sticky ancestor permissions during handoff can temporarily
+block renaming siblings owned by other users.
+
+Discovery accepts only exact imports within a complete 25-record history
+and returns up to ten matching stubs. It does not check swarm availability.
+Preview captures evidence in memory. Confirmed execution saves original link
+text and metadata in a private revision JSON file before any link change.
+No automatic expiry applies. Monitor free space and restrict backups.
+
+On interruption let startup restore permissions under the stack lock.
+Stop writers and inspect any pending revision, completion marker, saved
+metadata, temporary replacement and live link before considering a retry.
+Never clear a permission journal by hand. Recreate a missing link from its
+saved text only after checking the destination and current Arr identity.
+Preserve any replacement separately and verify reindexing and playback.
+Retire resolved records manually with owner approval.
