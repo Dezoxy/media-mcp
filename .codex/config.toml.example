@@ -19,7 +19,7 @@ network_access = false               # no surprise network; approve explicitly
 # network_access = false above, npx needs an explicit approval to fetch it.
 [mcp_servers.chrome-devtools]
 command = "npx"
-args    = ["-y", "chrome-devtools-mcp@1.15.0", "--no-usage-statistics", "--no-performance-crux"]
+args    = ["-y", "chrome-devtools-mcp@1.16.0", "--no-usage-statistics", "--no-performance-crux"]
 env     = { CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = "1" }
 
 # Hooks: .codex/hooks.json runs the shell hooks Claude Code runs, through
